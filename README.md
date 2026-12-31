@@ -1,2 +1,2 @@
 # PirateGame
-Unity pirate game for da jam
+Godot pirate game for da jam
