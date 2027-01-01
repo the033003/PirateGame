@@ -2,9 +2,22 @@
 
 Open project.godot with Godot 4.8 Standard and press F5. The project uses Forward+ and GDScript. No addons are required. Allow the first texture import to finish.
 
-Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is automatic. V toggles survey flight. In flight Space ascends and Ctrl descends. Escape toggles mouse capture.
+Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is automatic. V toggles survey flight in solo play. In flight Space ascends and Ctrl descends. Escape toggles mouse capture.
 
 Press **N** or **F6** while playing to load the next seed. Hold Shift with either key to go back. The displayed seed can also be set on Main in the editor. This test control discards the current world and resets flight. The generator levels a small landing area and the player waits for a dry terrain hit before controls resume.
+
+## Playing together on a LAN
+
+Use the same game revision on each machine. The default is offline solo. After landing, press **F2**, choose **Host a crew**, then reopen F2 to see the host address. Up to three guests can open F2, enter that address and choose **Join by IP**. The default 127.0.0.1 is for two instances on the same machine. On a machine with multiple adapters, choose the address reachable by the crew. The host listens on UDP 28741.
+
+F2 or Escape closes the panel. Menus release mouse capture and movement input while the simulation continues. Use **Leave session** to return to solo. The host controls seed changes for everyone. If the host leaves, clients return to local solo play. There is no host migration, matchmaking, relay, identity service or persistent save yet. This is intended for a trusted LAN.
+
+## Movement and networking
+
+- scenes/player/player.gd reads input separately from the fixed-tick motor. It limits diagonal speed, brakes on release, buffers jumps for 125 ms and allows 95 ms of grace after a ledge. A clearance probe handles small steps up to 29 cm. The capsule follows moving floors. Crew occupy layer 2 and collide with the environment on layer 1, allowing crewmates to pass each other.
+- crew.gd runs the same motor for offline and hosted worlds. Guests send recent movement inputs with sequence numbers. The host advances each player once per physics tick and returns authoritative snapshots every third tick. Guests replay unacknowledged inputs and interpolate remote sailors. Cameras and mouse capture are local.
+- Seed changes reset the session generation and discard old input. The host retains the landing cell and occupied remote cells. Water height uses the cell under each sample. Only the local view drives the ocean mesh. The wave clock and up to eight water interaction sources replicate from the host.
+- For future gameplay, keep authoritative mutations on the host or solo simulation. Key persistent edits by world seed, cell and stable entity ID. Populate a joining guest with the current mutable state before enabling actions. Generation alone only reconstructs the base world. Increment Crew's protocol version for incompatible changes.
 
 ## Working together
 
@@ -12,9 +25,9 @@ Clone https://github.com/the033003/PirateGame with a GitHub account granted writ
 
 ## World
 
-Change world_seed on Main to explore another archipelago. The same Godot version, generator revision, seed and cell coordinates are needed to reproduce terrain. Changing the generator can move saved landmarks. Networking and persistence are future work.
+Change world_seed on Main to explore another archipelago. The same Godot version, generator revision, seed and cell coordinates are needed to reproduce terrain. Changing the generator can move saved landmarks. World edits and persistence are future work.
 
-- archipelago.gd creates two to four islands per 3 by 3 region, with a central island and satellites arranged along a bending axis. Empty cells cost no terrain jobs. world.gd prioritizes nearby 790 m cells, runs two worker jobs at most and installs one completed island per frame. It streams up to 21 requested cells with an eviction buffer of up to 25 total. Geometry, heightmap collisions and batched decorations belong to each cell.
+- archipelago.gd creates two to four islands per 3 by 3 region, with a central island and satellites arranged along a bending axis. Empty cells cost no terrain jobs. world.gd prioritizes nearby 790 m cells, runs two worker jobs at most and installs one completed island per frame. It streams up to 21 requested cells with an eviction buffer of up to 25 local cells plus occupied crew cells and the landing cell. Geometry, heightmap collisions and batched decorations belong to each cell.
 - island.gd produces 193 by 193 samples at 2 m spacing. Bent chains, domain warping and variable uplift define the relief. A downhill runoff pass incises and deposits sediment. This is a simplified model without lake simulation. Terrain has three coarser index buffers. Heightfields cannot represent caves or overhangs. Vegetation remains visual only. The shared palm, canopy, understory and grass meshes are generated at startup. Plant roots use seeded offsets and sample the terrain triangles.
 - outcrop.gd builds individually capped, overlapping stone shells in the island worker. Each bottom cap sits below the minimum height of the terrain cells under its footprint. world.gd creates one static triangle collider per rocky island from the rendered rock mesh. Keep displacement in the generator so physics follows the visible surface.
 - scenes/ocean uses six Gerstner waves and a camera-following grid. The shader and CPU sampler share a clock. For future hull physics, get_wave_height samples undisplaced XZ coordinates. Account for horizontal displacement when precise contact matters.
@@ -32,11 +45,15 @@ Run from the repository root with Godot 4.8 on PATH. Substitute the local consol
 
 ```
 godot --headless --import
+godot --headless --script tools/test_movement.gd
+python tools/test_sessions.py
 godot --headless --script check.gd
 godot --resolution 1280x720 --script check.gd
 godot --headless --export-pack "Windows Desktop" build/PirateGame.pck
 godot --headless --main-pack build/PirateGame.pck --quit-after 150
 ```
+
+The session runner starts a host and guests in separate processes on loopback UDP 29471 and 29472. Pass a Godot console executable path as its first argument if needed. The movement test uses a flat floor, two ledges and a moving platform.
 
 The graphical check saves aerial, water and player views to user://view0.png through view7.png, including two phases at one shoreline, a grove and two cliff angles. The tests cover ground contact, swimming, streaming, exact height regeneration and additional seed boundaries. The layout test covers 289 regions. Headless tests switch seeds in both directions, exercise rapid reloads and regenerate 27 cells in reverse order and compare terrain, rock geometry and scatter signatures. Each shell is checked for paired directed edges, sphere topology, positive volume, buried foot vertices and clearance from spawn. The player capsule is swept into a cliff and dropped onto a beach rock. Append `-- --profile-coast` to the graphical check to time 120 rendered frames after warmup.
 

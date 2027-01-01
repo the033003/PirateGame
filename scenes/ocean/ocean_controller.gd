@@ -177,11 +177,20 @@ var _interaction_sources: Array[Dictionary] = []
 var _next_interaction_id: int = 1
 
 
-# Only the occupied cell needs fine shoaling. Every island ends before
-# the cell boundary. Reuse the collision samples instead of a second bake.
+# CPU samples must be local to each swimmer, independent of the render camera.
+const Layout := preload("res://archipelago.gd")
+const Island := preload("res://island.gd")
+var shores := {}
 var coast := Image.new()
-var coast_center := Vector2.ZERO
-var coast_step := 1.0
+
+func register_coast(cell: Vector2i, center: Vector3, heights: PackedFloat32Array) -> void:
+	shores[cell]={"origin":Vector2(center.x,center.z),"heights":heights}
+
+func unregister_coast(cell: Vector2i) -> void:
+	shores.erase(cell)
+
+func clear_coasts() -> void:
+	shores.clear()
 
 func set_coast(land: Node3D) -> void:
 	var mat := _get_shader_material()
@@ -191,23 +200,27 @@ func set_coast(land: Node3D) -> void:
 		return
 	var body := land.get_child(0) as StaticBody3D
 	var shape := body.get_child(0).shape as HeightMapShape3D
-	coast_step = body.scale.x
-	coast_center = Vector2(land.position.x,land.position.z)
+	var coast_step := body.scale.x
+	var coast_center := Vector2(land.position.x,land.position.z)
 	coast = Image.create_from_data(shape.map_width,shape.map_depth,false,Image.FORMAT_RF,shape.map_data.to_byte_array())
 	mat.set_shader_parameter("coast_map",ImageTexture.create_from_image(coast))
 	mat.set_shader_parameter("coast_center",coast_center)
 	mat.set_shader_parameter("coast_extent",coast_step*shape.map_width)
 
 func bed_height(xz: Vector2) -> float:
-	if coast.is_empty():
+	var cell := Vector2i((xz/Layout.SPACING).round())
+	if not shores.has(cell):
 		return -56.
-	var p := (xz-coast_center)/coast_step+Vector2(coast.get_size()-Vector2i.ONE)*.5
+	var origin: Vector2=shores[cell].origin
+	var samples: PackedFloat32Array=shores[cell].heights
+	var p := (xz-origin)/Island.STEP+Vector2.ONE*((Island.N-1)*.5)
 	var a := Vector2i(p.floor())
-	if a.x<0 or a.y<0 or a.x>=coast.get_width()-1 or a.y>=coast.get_height()-1:
+	if a.x<0 or a.y<0 or a.x>=Island.N-1 or a.y>=Island.N-1:
 		return -56.
 	var f := p-Vector2(a)
-	var lo := lerpf(coast.get_pixelv(a).r,coast.get_pixelv(a+Vector2i.RIGHT).r,f.x)
-	var hi := lerpf(coast.get_pixelv(a+Vector2i.DOWN).r,coast.get_pixelv(a+Vector2i.ONE).r,f.x)
+	var i := a.y*Island.N+a.x
+	var lo := lerpf(samples[i],samples[i+1],f.x)
+	var hi := lerpf(samples[i+Island.N],samples[i+Island.N+1],f.x)
 	return lerpf(lo,hi,f.y)
 
 var wave_clock := 0.0
@@ -435,6 +448,28 @@ func clear_interaction_sources() -> void:
 func get_interaction_sources() -> Array[Dictionary]:
 	return _interaction_sources.duplicate(true)
 
+
+# Keep the wire format small and independent of gameplay-only metadata.
+func interaction_frame() -> PackedVector4Array:
+	var frame := PackedVector4Array()
+	for i in mini(MAX_INTERACTIONS,_interaction_sources.size()):
+		var item := _interaction_sources[i]
+		var p: Vector2=item.pos
+		var v: Vector2=item.velocity
+		frame.append(Vector4(p.x,p.y,item.radius,item.strength))
+		frame.append(Vector4(v.x,v.y,item.kind,item.extra))
+	return frame
+
+func apply_interaction_frame(frame: PackedVector4Array) -> void:
+	if frame==interaction_frame():
+		return
+	_interaction_sources.clear()
+	for i in range(0,frame.size(),2):
+		var a := frame[i]
+		var b := frame[i+1]
+		_interaction_sources.append({"pos":Vector2(a.x,a.y),"radius":a.z,"strength":a.w,
+			"velocity":Vector2(b.x,b.y),"kind":int(b.z),"extra":b.w,"id":-1-i})
+	_sync_interactions_to_shader(_get_shader_material())
 
 func _sync_interactions_to_shader(mat: ShaderMaterial) -> void:
 	var count := mini(_interaction_sources.size(), MAX_INTERACTIONS)

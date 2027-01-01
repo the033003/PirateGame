@@ -14,6 +14,10 @@ var grass: ArrayMesh
 var canopy: ArrayMesh
 var spawned := false
 var focus := Vector2i(99999,99999)
+var crew := preload("res://crew.gd").new()
+var landing := Vector3.ZERO
+var landing_yaw := 0.
+var extra_cells := {}
 var epoch := 0
 var retired: Array[int] = []
 var banner := Label.new()
@@ -41,6 +45,8 @@ func _ready() -> void:
 	banner.add_theme_color_override("font_outline_color",Color("102838"))
 	add_child(banner)
 	$Player.ocean = $Ocean
+	crew.name="Crew"
+	add_child(crew)
 	start_seed(world_seed)
 
 func start_seed(number: int) -> void:
@@ -57,7 +63,7 @@ func start_seed(number: int) -> void:
 		land.queue_free()
 	active.clear()
 	$Player.set_flying(false)
-	$Player.set_physics_process(false)
+	$Ocean.clear_coasts()
 	$Player.set_input_enabled(false)
 	$Player.position = Vector3(0,40,150)
 	refresh(Vector2i.ZERO)
@@ -66,7 +72,8 @@ func refresh(cell: Vector2i) -> void:
 	focus = cell
 	$Ocean.set_coast(active.get(cell))
 	for c in active.keys():
-		if Vector2i(c).distance_squared_to(cell)>8:
+		if Vector2i(c).distance_squared_to(cell)>8 and not extra_cells.has(c):
+			$Ocean.unregister_coast(c)
 			active[c].queue_free()
 			active.erase(c)
 	pending.clear()
@@ -75,6 +82,9 @@ func refresh(cell: Vector2i) -> void:
 			var c := cell + Vector2i(x,y)
 			if c.distance_squared_to(cell)<=5 and not active.has(c) and not jobs.has(c) and Layout.occupied(c,world_seed):
 				pending.append(c)
+	for c in extra_cells:
+		if not active.has(c) and not jobs.has(c) and not pending.has(c) and Layout.occupied(c,world_seed):
+			pending.append(c)
 	pending.sort_custom(func(a,b): return a.distance_squared_to(cell)<b.distance_squared_to(cell))
 
 func _process(dt: float) -> void:
@@ -87,14 +97,23 @@ func _process(dt: float) -> void:
 			retired.erase(id)
 	var pos: Vector3 = $Player.position
 	var cell := Vector2i((Vector2(pos.x,pos.z)/SPACING).round())
-	if cell != focus:
+	# Each guest streams their own visible world. The host also keeps physics
+	# loaded at remote cells and the landing site for late arrivals.
+	var needed := {}
+	if crew.role==crew.HOST:
+		needed[Vector2i.ZERO]=true
+		for pawn in crew.remotes.values():
+			var point: Vector3=pawn.position
+			needed[Vector2i((Vector2(point.x,point.z)/SPACING).round())]=true
+	if cell!=focus or needed!=extra_cells:
+		extra_cells=needed
 		refresh(cell)
 	$Ocean.position = Vector3(pos.x,0,pos.z).snapped(Vector3.ONE*2)
 	for c in jobs.keys():
 		var id: int = jobs[c].id
 		if WorkerThreadPool.is_task_completed(id):
 			WorkerThreadPool.wait_for_task_completion(id)
-			if Vector2i(c).distance_squared_to(focus)<=8:
+			if Vector2i(c).distance_squared_to(focus)<=8 or extra_cells.has(c):
 				install(c,jobs[c].data)
 			jobs.erase(c)
 			break
@@ -129,6 +148,7 @@ func install(c: Vector2i, data: Island) -> void:
 	add_batch(land,grass,data.tufts)
 	add_child(land)
 	active[c] = land
+	$Ocean.register_coast(c,land.position,data.heights)
 	if c==focus:
 		$Ocean.set_coast(land)
 	if c == Vector2i.ZERO and not spawned:
@@ -145,13 +165,16 @@ func land_player(body: StaticBody3D, target: Vector3, generation: int) -> void:
 		var hit := get_world_3d().direct_space_state.intersect_ray(query)
 		if hit.get("collider")!=body or hit.position.y<1.8 or hit.normal.y<.78:
 			continue
-		$Player.teleport_to(hit.position+Vector3.UP*.1)
-		$Player.face_heading(atan2(target.x,target.z)+.96)
+		landing=hit.position+Vector3.UP*.1
+		landing_yaw=atan2(target.x,target.z)+.96
+		$Player.teleport_to(landing)
+		$Player.face_heading(landing_yaw)
 		$Player.set_spawn_here()
-		$Player.set_physics_process(true)
-		$Player.set_input_enabled(true)
 		spawned = true
+		crew.landed()
 		banner.text="Seed %d     N  Next     Shift + N  Previous" % world_seed
+		if crew.role==crew.CLIENT:
+			banner.text="Crew world   /   Seed %d" % world_seed
 		banner_time=3.
 		return
 
@@ -194,8 +217,10 @@ func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> voi
 	land.add_child(grove)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if crew.panel.visible or crew.role==crew.CONNECTING or (crew.role==crew.CLIENT and not crew.admitted):
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_F6,KEY_N]:
-		start_seed(world_seed+(-1 if event.shift_pressed else 1))
+		crew.change_seed(world_seed+(-1 if event.shift_pressed else 1))
 		get_viewport().set_input_as_handled()
 	elif spawned and event.is_action_pressed("ui_cancel"):
 		$Player.set_input_enabled(Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED)

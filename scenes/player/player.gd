@@ -1,212 +1,201 @@
 extends CharacterBody3D
-## Playable character controller (prototype foundation).
-## Modes: walk (default) and fly (developer cheat). Designed for extension.
-
+# Input and presentation stay local. simulate() consumes one fixed-step command
+# on the offline player, authoritative host and predicting client alike.
 signal mode_changed(mode: String)
 
 @export_group("Movement")
-@export var walk_speed: float = 6.0
-@export var sprint_multiplier: float = 1.7
-@export var jump_velocity: float = 6.5
-@export var gravity: float = 18.0
-@export var air_control: float = 0.85
-@export var ground_acceleration: float = 18.0
-@export var ground_friction: float = 14.0
-
-@export_group("Flight")
-@export var fly_speed: float = 18.0
-@export var fly_fast_multiplier: float = 3.0
-@export var fly_vertical_speed: float = 12.0
-
-@export_group("Look")
-@export var mouse_sensitivity: float = 0.002
-@export var camera_pitch_min: float = -1.45
-@export var camera_pitch_max: float = 1.45
-
-@export_group("References")
+@export var walk_speed := 5.4
+@export var sprint_speed := 8.1
+@export var acceleration := 62.0
+@export var step_height := .29
+@export var braking := 92.0
+@export var air_acceleration := 19.0
+@export var jump_velocity := 6.7
+@export var gravity := 21.0
+@export var swim_speed := 3.4
+@export var fly_speed := 18.0
+@export var mouse_sensitivity := .002
 @export var camera_pivot: Node3D
 @export var camera: Camera3D
 
 var ocean: Node3D
-var _yaw: float = 0.0
-var _pitch: float = 0.0
-var _input_enabled: bool = true
-var _fly_mode: bool = false
+var local := true
+var flight_allowed := true
+var _input_enabled := false
+var _fly_mode := false
 var _spawn_transform: Transform3D
-var _settle := true
-var _settle_time := 0.0
+var swimming := false
+var grounded := false
+var grace := 0.
+var buffered := 0.
+var pitch := 0.
+var eye_offset := Vector3.ZERO
 
 func _ready() -> void:
-	_spawn_transform = global_transform
-	_yaw = rotation.y
-	if camera_pivot == null:
-		camera_pivot = get_node_or_null("CameraPivot")
-	if camera == null:
-		camera = get_node_or_null("CameraPivot/Camera3D")
-	capture_mouse(true)
-	_settle = true
-	_settle_time = 0.0
-
-func set_spawn_transform(t: Transform3D) -> void:
-	_spawn_transform = t
-	_settle = true
-	_settle_time = 0.0
+	camera_pivot = $CameraPivot
+	camera = $CameraPivot/Camera3D
+	camera.current = local
+	set_process_unhandled_input(local)
+	# Crew share a deck without pushing each other or blocking spawn queries.
+	collision_layer = 2
+	collision_mask = 1
+	floor_snap_length = .32
+	floor_constant_speed = true
+	floor_stop_on_slope = true
+	floor_max_angle = deg_to_rad(46.)
+	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_ADD_UPWARD_VELOCITY
+	set_spawn_here()
 
 func set_spawn_here() -> void:
 	_spawn_transform = global_transform
 
 func face_heading(heading: float) -> void:
-	_pitch = 0.
+	pitch = 0.
 	camera_pivot.rotation.x = 0.
-	_yaw = heading
 	rotation.y = heading
-
-func capture_mouse(capture: bool) -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
 
 func set_input_enabled(enabled: bool) -> void:
 	_input_enabled = enabled
-	capture_mouse(enabled)
+	if local:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if enabled else Input.MOUSE_MODE_VISIBLE
 
 func is_flying() -> bool:
 	return _fly_mode
 
 func set_flying(enabled: bool) -> void:
-	_fly_mode = enabled
-	if _fly_mode:
-		velocity = Vector3.ZERO
+	_fly_mode = enabled and flight_allowed
+	velocity = Vector3.ZERO
+	reset_motor()
 	mode_changed.emit("fly" if _fly_mode else "walk")
 
-func toggle_fly() -> void:
-	set_flying(not _fly_mode)
+func reset_motor() -> void:
+	grace = 0.
+	buffered = 0.
+	swimming = false
+	grounded = false
 
 func teleport_to(pos: Vector3) -> void:
+	eye_offset=Vector3.ZERO
 	global_position = pos
 	velocity = Vector3.ZERO
-	_settle = true
-	_settle_time = 0.0
+	reset_motor()
 
 func reset_to_spawn() -> void:
-	global_transform = _spawn_transform
-	velocity = Vector3.ZERO
-	_settle = true
-	_settle_time = 0.0
+	teleport_to(_spawn_transform.origin)
+	face_heading(_spawn_transform.basis.get_euler().y)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _input_enabled:
+	if not local or not _input_enabled:
 		return
 	if event is InputEventMouseMotion:
-		var mm := event as InputEventMouseMotion
-		_yaw -= mm.relative.x * mouse_sensitivity
-		_pitch -= mm.relative.y * mouse_sensitivity
-		_pitch = clamp(_pitch, camera_pitch_min, camera_pitch_max)
-		rotation.y = _yaw
-		if camera_pivot:
-			camera_pivot.rotation.x = _pitch
-	elif event.is_action_pressed("fly_toggle"):
-		toggle_fly()
+		rotation.y = wrapf(rotation.y-event.screen_relative.x*mouse_sensitivity,-PI,PI)
+		pitch = clampf(pitch-event.screen_relative.y*mouse_sensitivity,-1.49,1.49)
+		camera_pivot.rotation.x = pitch
+	elif flight_allowed and event.is_action_pressed("fly_toggle"):
+		set_flying(not _fly_mode)
 
-func _physics_process(delta: float) -> void:
+# XY movement, yaw and a bitfield. Never accept a position from a peer.
+const RUN := 1
+const JUMP := 2
+const UP := 4
+const DOWN := 8
+
+func read_command() -> Vector4:
+	if not _input_enabled:
+		return Vector4(0,0,rotation.y,0)
+	var axis := Input.get_vector("move_left","move_right","move_forward","move_back")
+	var flags := 0
+	if Input.is_action_pressed("sprint"): flags |= RUN
+	if Input.is_action_just_pressed("jump"): flags |= JUMP
+	if Input.is_action_pressed("jump"): flags |= UP
+	if Input.is_action_pressed("descend"): flags |= DOWN
+	return Vector4(axis.x,axis.y,rotation.y,flags)
+
+func simulate(command: Vector4, dt: float, clock: float) -> void:
+	var flags := int(command.w)
+	var axis := Vector2(command.x,command.y).limit_length()
+	var running := (flags & RUN)!=0
+	rotation.y = command.z
 	if _fly_mode:
-		_process_fly(delta)
-	else:
-		_process_walk(delta)
-	# Safety net: if terrain not loaded yet and player fell through world, recover.
-	if global_position.y < -80.0:
-		global_position = _spawn_transform.origin + Vector3(0, 15.0, 0)
-		velocity = Vector3.ZERO
-		_settle = true
-		_settle_time = 0.0
+		var direction := camera.global_basis*Vector3(axis.x,0,axis.y)
+		var vertical := int((flags & UP)!=0)-int((flags & DOWN)!=0)
+		velocity = direction*fly_speed*(3. if running else 1.)+Vector3.UP*vertical*12.
+		move_and_slide()
+		return
 
-func _try_settle_on_terrain() -> bool:
-	var space := get_world_3d().direct_space_state
-	if space == null:
-		return false
-	var from := global_position + Vector3(0, 3.0, 0)
-	var to := global_position + Vector3(0, -120.0, 0)
-	var q := PhysicsRayQueryParameters3D.create(from, to)
-	q.exclude = [self]
-	var hit := space.intersect_ray(q)
-	if hit.is_empty():
-		return false
-	var hit_pos: Vector3 = hit.get("position", global_position)
-	global_position = hit_pos + Vector3(0, 0.1, 0)
-	velocity = Vector3.ZERO
-	_settle = false
-	return true
-
-func _process_walk(delta: float) -> void:
-	if _settle and not _fly_mode:
-		_settle_time += delta
-		velocity = Vector3.ZERO
-		# Try to land on terrain collision once it's ready.
-		if _try_settle_on_terrain():
-			return
-		# Timeout: release player so manual recovery/fly is possible.
-		if _settle_time > 10.0:
-			_settle = false
-		else:
-			return
-
-	var sea: float = ocean.get_wave_height(Vector2(position.x,position.z)) if ocean else -INF
-	var swimming := position.y < sea - 0.45
+	var water: float = ocean.get_wave_height(Vector2(position.x,position.z),clock) if ocean else -INF
+	# Separate enter and leave thresholds to avoid toggling at every ripple.
+	swimming = water-position.y > (.48 if swimming else .78)
+	grace = .095 if grounded else maxf(0.,grace-dt)
+	buffered = .125 if flags & JUMP else maxf(0.,buffered-dt)
+	var speed := sprint_speed if running else walk_speed
+	var rate := acceleration
+	var horizontal := Vector2(velocity.x,velocity.z)
+	var wish := axis.rotated(-rotation.y)
 	if swimming:
-		velocity.y += ((sea - 1.0 - position.y)*32 - velocity.y*8)*delta
-	elif not is_on_floor():
-		velocity.y -= gravity * delta
-
-	if _input_enabled and is_on_floor() and Input.is_action_just_pressed("jump"):
-		velocity.y = jump_velocity
-
-	var input_dir := Vector2.ZERO
-	if _input_enabled:
-		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y))
-	direction.y = 0.0
-	if direction.length() > 0.001:
-		direction = direction.normalized()
-	var speed := walk_speed * (0.58 if swimming else 1.0)
-	if _input_enabled and Input.is_action_pressed("sprint"):
-		speed *= sprint_multiplier
-
-	if is_on_floor():
-		if direction.length() > 0.001:
-			velocity.x = move_toward(velocity.x, direction.x * speed, ground_acceleration * delta)
-			velocity.z = move_toward(velocity.z, direction.z * speed, ground_acceleration * delta)
+		grace = 0.
+		buffered = 0.
+		speed = swim_speed*(1.36 if running else 1.)
+		rate = 18. if axis.is_zero_approx() else 14.
+		velocity.y += ((water-1.-position.y)*40.-velocity.y*10.)*dt
+		velocity.y = clampf(velocity.y,-5.,5.)
+	else:
+		if grounded:
+			if axis.is_zero_approx() or horizontal.dot(wish)<0.:
+				rate = braking
+			velocity.y = 0.
 		else:
-			velocity.x = move_toward(velocity.x, 0.0, ground_friction * delta)
-			velocity.z = move_toward(velocity.z, 0.0, ground_friction * delta)
-	else:
-		if direction.length() > 0.001:
-			velocity.x = move_toward(velocity.x, direction.x * speed, ground_acceleration * air_control * delta)
-			velocity.z = move_toward(velocity.z, direction.z * speed, ground_acceleration * air_control * delta)
-
+			rate = 6. if axis.is_zero_approx() else air_acceleration
+			velocity.y = maxf(velocity.y-gravity*dt,-45.)
+		if grace>0. and buffered>0.:
+			velocity.y = jump_velocity
+			grace = 0.
+			buffered = 0.
+	horizontal = horizontal.move_toward(wish*speed,rate*dt)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.y
+	if grounded and velocity.y==0. and not horizontal.is_zero_approx():
+		try_step(Vector3(horizontal.x,0,horizontal.y)*dt)
 	move_and_slide()
+	grounded = is_on_floor() and not swimming
+	if position.y < -80.:
+		reset_to_spawn()
 
-func _process_fly(delta: float) -> void:
-	var input_dir := Vector2.ZERO
-	if _input_enabled:
-		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var direction := Vector3.ZERO
-	if camera:
-		var forward := -camera.global_transform.basis.z
-		var right := camera.global_transform.basis.x
-		direction = (right * input_dir.x + forward * (-input_dir.y))
-	else:
-		direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y))
-	if direction.length() > 0.001:
-		direction = direction.normalized()
+# Probe clearance above, across and down. Never step onto a wall or
+# through a low ceiling. The ordinary slide still owns horizontal travel.
+func try_step(motion: Vector3) -> void:
+	var hit := KinematicCollision3D.new()
+	if not test_move(global_transform,motion,hit) or hit.get_normal().y>=cos(floor_max_angle):
+		return
+	var lift := Vector3.UP*step_height
+	if test_move(global_transform,lift):
+		return
+	var raised := global_transform.translated(lift)
+	var probe := motion+motion.normalized()*.34
+	if test_move(raised,probe):
+		return
+	if not test_move(raised.translated(probe),-lift,hit):
+		return
+	var rise := step_height+hit.get_travel().y
+	if rise>.015 and hit.get_normal().y>=cos(floor_max_angle):
+		global_position.y+=rise
+		velocity.y=0.
+		if local:
+			eye_offset.y-=rise
 
-	var speed := fly_speed
-	if _input_enabled and Input.is_action_pressed("sprint"):
-		speed *= fly_fast_multiplier
+func _process(dt: float) -> void:
+	if local:
+		eye_offset=eye_offset.limit_length(.38)*exp(-dt*21.)
+		camera_pivot.position=Vector3.UP*1.65+global_basis.inverse()*eye_offset
 
-	var vertical := 0.0
-	if _input_enabled:
-		if Input.is_action_pressed("jump"):
-			vertical += 1.0
-		if Input.is_action_pressed("descend"):
-			vertical -= 1.0
+func motor_state() -> Array:
+	return [position,velocity,rotation.y,grounded,swimming,grace,buffered]
 
-	velocity = direction * speed + Vector3.UP * vertical * fly_vertical_speed
-	move_and_slide()
+func restore_motor(state: Array) -> void:
+	position = state[0]
+	velocity = state[1]
+	rotation.y = state[2]
+	grounded = state[3]
+	swimming = state[4]
+	grace = state[5]
+	buffered = state[6]
