@@ -6,6 +6,7 @@ const STEP := 2.0
 var heights := PackedFloat32Array()
 var arrays := []
 var lods := {}
+var geology := preload("res://outcrop.gd").new()
 var stones: Array[Transform3D] = []
 var bushes: Array[Transform3D] = []
 var canopies: Array[Transform3D] = []
@@ -154,6 +155,8 @@ func build_mesh(key: int) -> void:
 	cover.frequency = 0.055
 	var roots := RandomNumberGenerator.new()
 	roots.seed = key ^ 91883
+	var fracture := RandomNumberGenerator.new()
+	fracture.seed = key ^ 13391
 	var dune := RandomNumberGenerator.new()
 	dune.seed = key ^ 3229
 	var forest := RandomNumberGenerator.new()
@@ -186,12 +189,22 @@ func build_mesh(key: int) -> void:
 			canopies.append(Transform3D(Basis(Vector3.UP,forest.randf()*TAU).scaled(Vector3.ONE*scale),plant_root(i,p,roots)-Vector3.UP*.65))
 		if p.y>-1.8 and p.y<55 and scatter.randf()<.23:
 			var turn := Basis(Vector3.UP,scatter.randf()*TAU)
-			if (n.y<.68 and patch>-.14) or (p.y<2.1 and patch>.25):
+			if (n.y<.70 and patch>-.24) or (p.y<2.1 and patch>.25):
 				var size := scatter.randf_range(.18,.88) if p.y<2.1 else scatter.randf_range(1.22,3.1)
-				if n.y<.68:
+				if n.y<.70:
 					turn = Basis(Vector3.UP,atan2(n.x,n.z)+patch*.42)
-				var dims := Vector3(.92+patch*.38,1.32 if n.y<.68 else .63,.86+patch*.39)
-				stones.append(Transform3D(turn.scaled_local(dims*size),p-Vector3.UP*.16))
+				var dims := Vector3(fracture.randf_range(.78,1.38),fracture.randf_range(.44,.86),.85+patch*.35)
+				if n.y<.70 and p.y>=2.1:
+					dims = Vector3(fracture.randf_range(1.08,1.75),fracture.randf_range(.95,1.5),fracture.randf_range(.68,1.08))
+				stones.append(Transform3D(turn.scaled_local(dims*size),p))
+				# Smaller fragments share the local bedding and sit on their
+				# own terrain sample instead of hanging off the parent.
+				if fracture.randf()<(.19 if n.y<.70 else .39):
+					var side := 1 if fracture.randf()<.5 else -1
+					var next := i+side
+					var contact := Vector3(p.x+side*STEP,heights[next],p.z)
+					var rubble := size*fracture.randf_range(.31,.61)
+					stones.append(Transform3D(turn.scaled_local(Vector3(1.,.79,.81)*rubble),contact))
 			elif p.y>2.6 and n.y>0.73 and patch>-.23:
 				var size := scatter.randf_range(.43,1.22)
 				bushes.append(Transform3D(turn.scaled(Vector3(1.1,1,1)*size),plant_root(i,p,roots)-Vector3.UP*.18))
@@ -202,10 +215,45 @@ func build_mesh(key: int) -> void:
 		spawn = highest
 	canopies = canopies.filter(func(t): return t.origin.distance_to(spawn)>9)
 	bushes = bushes.filter(func(t): return t.origin.distance_to(spawn)>8)
-	stones = stones.filter(func(t): return t.origin.distance_to(spawn)>6)
+	stones = stones.filter(func(t):
+		var delta: Vector3 = t.origin-spawn
+		var size: Vector3 = t.basis.get_scale()
+		return Vector2(delta.x,delta.z).length()>3.0+maxf(size.x,size.z)*1.6)
+	geology.build(stones,heights,N,STEP,key)
+	clear_covered_roots()
 	trees = trees.filter(func(t): return t.origin.distance_to(spawn)>6)
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_INDEX] = indices(1)
 	lods = {0.48:indices(2), 1.35:indices(4), 3.2:indices(8)}
+
+# Index only nearby rocks for each plant. Root positions are in island space.
+func clear_covered_roots() -> void:
+	var occupied := {}
+	for stone in stones:
+		var dims := stone.basis.get_scale()
+		var radius := maxf(dims.x,dims.z)*1.25
+		var center := Vector2(stone.origin.x,stone.origin.z)
+		var lo := Vector2i(((center-Vector2.ONE*radius)/4.).floor())
+		var hi := Vector2i(((center+Vector2.ONE*radius)/4.).floor())
+		var inverse := stone.affine_inverse()
+		for z in range(lo.y,hi.y+1):
+			for x in range(lo.x,hi.x+1):
+				var cell := Vector2i(x,z)
+				if not occupied.has(cell):
+					occupied[cell] = []
+				occupied[cell].append(inverse)
+	var exposed := func(plant: Transform3D) -> bool:
+		var pos := plant.origin
+		var cell := Vector2i((Vector2(pos.x,pos.z)/4.).floor())
+		if occupied.has(cell):
+			for inverse in occupied[cell]:
+				var local: Vector3 = inverse*pos
+				if local.y<1.14 and Vector2(local.x,local.z).length_squared()<1.27:
+					return false
+		return true
+	trees = trees.filter(exposed)
+	canopies = canopies.filter(exposed)
+	bushes = bushes.filter(exposed)
+	tufts = tufts.filter(exposed)

@@ -1,30 +1,105 @@
 extends RefCounted
+# Island-local geometry built on the worker. Each block is a closed shell.
+# Keep its rings in angular order so even chipped edges cannot cross.
+var vertices := PackedVector3Array()
+var normals := PackedVector3Array()
+var colors := PackedColorArray()
+var indices := PackedInt32Array()
+var blocks := PackedInt32Array()
+var rng := RandomNumberGenerator.new()
 
-# Three offset prisms with a common bedding direction. Their buried feet
-# overlap the slope while the uneven shoulders break up the cliff outline.
-static func create() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for block in 3:
-		var center := Vector3((block-1)*.84,0,.28*sin(block*4.))
-		var height: float = [.64,1.,.77][block]
-		var rings: Array[Vector3] = []
-		for row in 3:
-			for i in 7:
-				var d := Vector3.RIGHT.rotated(Vector3.UP,TAU*i/7+.26*block)
-				var radius := .9+.13*cos(i*5.+block)-.11*row
-				var p := center+d*Vector3(.86,1,1.26)*radius
-				p.y = (-1.35 if row==0 else height-(.19 if row==1 else 0.))+.11*p.x+.06*sin(i*3.+block)
-				p.x+=p.y*.16
-				rings.append(p)
-		for i in 7:
-			var j := (i+1)%7
-			for row in 2:
-				var a := i+row*7
-				var b := j+row*7
-				for k in [a,b,a+7,b,b+7,a+7]:
-					st.add_vertex(rings[k])
-			for v in [rings[i+14],rings[j+14],center+Vector3.UP*height]:
-				st.add_vertex(v)
-	st.generate_normals()
-	return st.commit()
+func build(placements: Array[Transform3D], heights: PackedFloat32Array, width: int, step: float, key: int) -> void:
+	rng.seed = key ^ 64236
+	for placement in placements:
+		add_block(placement,heights,width,step)
+
+func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step: float) -> void:
+	var center := frame.origin
+	var extent := frame.basis.get_scale()
+	var cliff := extent.y>1.
+	var count := 12 if cliff else 10
+	var start := vertices.size()
+	blocks.append(start)
+	# Use the lowest terrain vertex in all cells under the footprint. This
+	# bounds every interpolated height, even on the downhill side of a ledge.
+	var radius := maxf(extent.x,extent.z)*1.6
+	var grid := Vector2(center.x,center.z)/step+Vector2.ONE*(width-1)*.5
+	var low := Vector2i((grid-Vector2.ONE*radius/step).floor()).clampi(0,width-1)
+	var high := Vector2i((grid+Vector2.ONE*radius/step).ceil()).clampi(0,width-1)
+	var foot := center.y
+	for z in range(low.y,high.y+1):
+		for x in range(low.x,high.x+1):
+			foot = minf(foot,heights[z*width+x])
+	foot -= .38
+	var tone := rng.randf_range(.67,1.)
+	var bedding := rng.randf_range(-.19,.19)
+	var shear := rng.randf_range(-.16,.16)
+	var phase := rng.randf_range(0.,TAU)
+	var notch := rng.randi_range(0,count-1)
+	var orientation := frame.basis.orthonormalized()
+	var exponent := rng.randf_range(.58,.85) if cliff else rng.randf_range(.78,1.)
+	var directions := PackedVector3Array()
+	for i in count:
+		var a := TAU*(i+rng.randf_range(-.18,.18))/count
+		var d := Vector3(cos(a),0,sin(a))
+		var scale := rng.randf_range(.89,1.05)
+		if i==notch:
+			scale *= .72
+		directions.append(d.sign()*Vector3(pow(absf(d.x),exponent),0.,pow(absf(d.z),exponent))*scale)
+	# Lower apron, broken bedding seam, cap bevel and tilted crown.
+	var profile: Array[Vector2] = [Vector2(.95,-1.),Vector2(1.,.03),Vector2(.91,.39),Vector2(.83,.44),Vector2(.96,.5),Vector2(.87,.84),Vector2(.66,.98)]
+	if not cliff:
+		profile = [Vector2(.76,-1.),Vector2(1.,.04),Vector2(.94,.43),Vector2(.72,.8),Vector2(.4,.97)]
+	# Some faces split across a bedding plane, others taper or step back.
+	var fault := rng.randf()
+	if cliff and fault<.38:
+		profile = [Vector2(.91,-1.),Vector2(1.03,.06),Vector2(.97,.38),Vector2(.85,.73),Vector2(.57,.94)]
+	elif cliff and fault<.7:
+		profile = [Vector2(.95,-1.),Vector2(1.,.03),Vector2(.98,.4),Vector2(.74,.45),Vector2(.7,.8),Vector2(.52,.97)]
+	var split := rng.randf_range(-.14,.12)
+	var bevel := rng.randf_range(.78,1.12)
+	var rake := rng.randf_range(-.12,.12)
+	for row in profile.size():
+		var band: Vector2 = profile[row]
+		for i in count:
+			var d := directions[i]
+			var h := band.y
+			if cliff and row>=2 and row<profile.size()-2:
+				h += split+.06*sin(phase+2.7*d.x+d.z)
+			var r := band.x*rng.randf_range(.96,1.04)
+			var v := d*r
+			if row>=profile.size()-2:
+				v *= bevel
+			v.x += shear*maxf(0.,h)
+			v.z += rake*maxf(0.,h)
+			v.y = h+(bedding*d.x+.075*sin(phase+d.z*3.))*maxf(h,0.)
+			var p := frame*v
+			if row==0:
+				p.y = foot
+			var occlusion := .67 if cliff and fault>=.7 and row==3 else (.72 if row==0 else .98)
+			point(p,orientation*(d+Vector3.UP*pow(maxf(h,0.),4.)*2.),tone,occlusion)
+	var base := vertices.size()
+	point(Vector3(center.x,foot,center.z),Vector3.DOWN,tone,.5)
+	point(frame*Vector3(shear,1.04,rake),Vector3.UP,tone,1.)
+	var last := base-count
+	for i in count:
+		var j := (i+1)%count
+		for row in profile.size()-1:
+			var a := start+row*count+i
+			var b := start+row*count+j
+			indices.append_array(PackedInt32Array([a,b,a+count,b,b+count,a+count]))
+		indices.append_array(PackedInt32Array([base,start+j,start+i,base+1,last+i,last+j]))
+
+func point(p: Vector3, n: Vector3, tone: float, occlusion: float) -> void:
+	vertices.append(p)
+	normals.append(n.normalized())
+	colors.append(Color(tone,occlusion,0.,1.))
+
+func mesh_arrays() -> Array:
+	var result := []
+	result.resize(Mesh.ARRAY_MAX)
+	result[Mesh.ARRAY_VERTEX] = vertices
+	result[Mesh.ARRAY_NORMAL] = normals
+	result[Mesh.ARRAY_COLOR] = colors
+	result[Mesh.ARRAY_INDEX] = indices
+	return result

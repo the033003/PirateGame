@@ -7,7 +7,7 @@ var active := {}
 var jobs := {}
 var terrain := ShaderMaterial.new()
 var palm: ArrayMesh
-var rock: ArrayMesh
+var rock := ShaderMaterial.new()
 var shrub: ArrayMesh
 var grass: ArrayMesh
 var canopy: ArrayMesh
@@ -23,11 +23,9 @@ func _ready() -> void:
 	terrain.set_shader_parameter("grass_surface",preload("res://textures/grass_ground_surface.png"))
 	terrain.set_shader_parameter("sand_surface",preload("res://textures/coast_sand_01_surface.png"))
 	terrain.set_shader_parameter("rock_surface",preload("res://textures/rock_face_surface.png"))
-	rock = preload("res://outcrop.gd").create()
-	var material := ShaderMaterial.new()
-	material.shader = preload("res://scatter.gdshader")
-	material.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
-	rock.surface_set_material(0,material)
+	rock.shader = preload("res://scatter.gdshader")
+	rock.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
+	rock.set_shader_parameter("surface_map",preload("res://textures/rock_face_surface.png"))
 	palm = preload("res://palm.gd").new().create("palm")
 	shrub = preload("res://palm.gd").new().create("understory")
 	grass = preload("res://palm.gd").new().create("grass")
@@ -92,7 +90,7 @@ func install(c: Vector2i, data: Island) -> void:
 	body.add_child(col)
 	land.add_child(body)
 	add_batch(land,palm,data.trees)
-	add_batch(land,rock,data.stones)
+	add_geology(land,data)
 	add_batch(land,shrub,data.bushes)
 	add_batch(land,canopy,data.canopies)
 	add_batch(land,grass,data.tufts)
@@ -107,6 +105,24 @@ func install(c: Vector2i, data: Island) -> void:
 		$Player.set_spawn_here()
 		$Player.set_physics_process(true)
 		$Player.set_input_enabled(true)
+
+# One static body per island. Geometry already includes all transforms.
+func add_geology(land: Node3D, data: Island) -> void:
+	if data.geology.vertices.is_empty():
+		return
+	var surface := MeshInstance3D.new()
+	surface.name = "RockFaces"
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data.geology.mesh_arrays())
+	surface.mesh = mesh
+	surface.material_override = rock
+	var body := StaticBody3D.new()
+	body.name = "RockCollision"
+	var collider := CollisionShape3D.new()
+	collider.shape = mesh.create_trimesh_shape()
+	body.add_child(collider)
+	surface.add_child(body)
+	land.add_child(surface)
 
 func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> void:
 	if transforms.is_empty():
