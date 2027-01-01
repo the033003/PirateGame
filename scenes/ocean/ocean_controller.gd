@@ -36,6 +36,12 @@ const WAVE_COUNT := 6
 		time_offset = value
 		_sync_shader()
 
+@export_group("Shorebreak")
+@export_range(0.,.35,.01) var breaker_height := .19:
+	set(value):
+		breaker_height = value
+		_sync_shader()
+
 @export_group("Water Appearance")
 @export var deep_color: Color = Color(0.003, 0.040, 0.082, 1.0):
 	set(value):
@@ -182,6 +188,36 @@ const Layout := preload("res://archipelago.gd")
 const Island := preload("res://island.gd")
 var shores := {}
 var coast := Image.new()
+var spray: MultiMeshInstance3D
+var spray_material: ShaderMaterial
+
+func create_spray() -> void:
+	if Engine.is_editor_hint() or DisplayServer.get_name()=="headless":
+		return
+	spray = MultiMeshInstance3D.new()
+	spray.name="ShoreSpray"
+	var batch := MultiMesh.new()
+	batch.transform_format=MultiMesh.TRANSFORM_3D
+	batch.mesh=QuadMesh.new()
+	batch.instance_count=48*48*3
+	batch.custom_aabb=AABB(Vector3(-24,-5,-24),Vector3(48,10,48))
+	spray.multimesh=batch
+	spray.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spray_material=ShaderMaterial.new()
+	spray_material.shader=preload("res://scenes/ocean/spray.gdshader")
+	spray_material.render_priority=1
+	spray.material_override=spray_material
+	spray.visible=false
+	add_child(spray)
+
+func sync_spray(mat: ShaderMaterial) -> void:
+	if not spray_material:
+		return
+	spray.visible=not coast.is_empty() and interaction_enabled>.5 and breaker_height>0. and wave_height_scale>0.
+	for key in ["wind_direction","wind_speed","wave_height_scale","wave_choppiness",
+			"global_speed","time_offset","breaker_height","coast_map","coast_center","coast_extent"]:
+		spray_material.set_shader_parameter(key,mat.get_shader_parameter(key))
+
 
 func register_coast(cell: Vector2i, center: Vector3, heights: PackedFloat32Array) -> void:
 	shores[cell]={"origin":Vector2(center.x,center.z),"heights":heights}
@@ -197,6 +233,7 @@ func set_coast(land: Node3D) -> void:
 	coast = Image.new()
 	mat.set_shader_parameter("has_coast",land!=null)
 	if not land:
+		sync_spray(mat)
 		return
 	var body := land.get_child(0) as StaticBody3D
 	var shape := body.get_child(0).shape as HeightMapShape3D
@@ -206,6 +243,7 @@ func set_coast(land: Node3D) -> void:
 	mat.set_shader_parameter("coast_map",ImageTexture.create_from_image(coast))
 	mat.set_shader_parameter("coast_center",coast_center)
 	mat.set_shader_parameter("coast_extent",coast_step*shape.map_width)
+	sync_spray(mat)
 
 func bed_height(xz: Vector2) -> float:
 	var cell := Vector2i((xz/Layout.SPACING).round())
@@ -232,11 +270,14 @@ func _process(delta: float) -> void:
 	var material := _get_shader_material()
 	if material:
 		material.set_shader_parameter("wave_clock",wave_clock)
+	if spray_material and spray.visible:
+		spray_material.set_shader_parameter("wave_clock",wave_clock)
 
 func _ready() -> void:
 	if water_mesh == null:
 		water_mesh = get_node_or_null("WaterMesh") as MeshInstance3D
 	_ensure_material()
+	create_spray()
 	_sync_shader()
 
 
@@ -275,9 +316,11 @@ func _sync_shader() -> void:
 	mat.set_shader_parameter("wind_direction", wind_direction)
 	mat.set_shader_parameter("wind_speed", wind_speed)
 	mat.set_shader_parameter("wave_height_scale", wave_height_scale)
+	mat.set_shader_parameter("breaker_height",breaker_height)
 	mat.set_shader_parameter("wave_choppiness", wave_choppiness)
 	mat.set_shader_parameter("global_speed", global_speed)
 	mat.set_shader_parameter("time_offset", time_offset)
+	sync_spray(mat)
 
 	mat.set_shader_parameter("deep_color", deep_color)
 	mat.set_shader_parameter("mid_color", mid_color)
@@ -386,12 +429,22 @@ func get_wave_displacement(world_xz: Vector2, time_seconds: float = -1.0) -> Vec
 	var influence := smoothstep(-5.,-.1,bed)
 	# Shoaling damps offshore swells. At the beach use a quick uprush,
 	# a short high stand and a longer return. Mirror ocean.gdshader.
-	var phase := swash_phase(world_xz,bed,t)
-	var wash := smoothstep(0.,.29,phase)-smoothstep(.36,1.,phase)
-	var swash := wave_height_scale*(.91*wash-.28+.065*sin(t*.37))
-	disp.y = lerpf(disp.y,disp.y*.115+swash,influence)
+	if influence>0.:
+		var swash := shore_surface(world_xz,bed,t)
+		disp.y = lerpf(disp.y,disp.y*.115+swash,influence)
 	return disp
 
+# Shared with the water and spray shaders in surf.gdshaderinc.
+func shore_surface(xz: Vector2, bed: float, t: float) -> float:
+	var phase := swash_phase(xz,bed,t)
+	var wash := smoothstep(0.,.29,phase)-smoothstep(.36,1.,phase)
+	var ft := t/4.4-.48*bed-.46+.057*sin(xz.dot(Vector2(.25,-.17))+t*.36)+.026*sin(xz.dot(Vector2(.41,.53))-.42*t)
+	var age := fposmod(ft+.5,1.)-.5
+	var ridge := smoothstep(-.075,.006,age)*(1.-smoothstep(.006,.19,age))
+	var zone := smoothstep(-1.85,-.76,bed)*(1.-smoothstep(-.20,.15,bed))
+	var gain := .79+.21*cos(PI*floorf(ft+.5))
+	var crest := breaker_height*zone*gain*ridge
+	return wave_height_scale*(.91*wash-.28+.065*sin(t*.37)+crest/.56)
 
 func swash_phase(xz: Vector2, bed: float, t: float) -> float:
 	return fposmod(t/8.8-.139*clampf(bed,-5.,1.)+.042*sin(xz.dot(Vector2(.078,.059))+t*.29),1.)

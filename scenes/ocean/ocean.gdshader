@@ -3,14 +3,7 @@ render_mode depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D DEPTH_TEXTURE : hint_depth_texture, filter_linear_mipmap;
 
-// --- Global wave controls ---
-uniform vec2 wind_direction = vec2(1.0, 0.2);
-uniform float wind_speed : hint_range(0.0, 4.0) = 0.9;
-uniform float wave_height_scale : hint_range(0.0, 4.0) = 1.0;
-uniform float wave_choppiness : hint_range(0.0, 2.0) = 0.85;
-uniform float global_speed : hint_range(0.0, 3.0) = 1.0;
-uniform float wave_clock = -1.0;
-uniform float time_offset : hint_range(0.0, 1000.0) = 0.0;
+#include "res://scenes/ocean/swell.gdshaderinc"
 
 // --- Water appearance ---
 uniform vec4 deep_color : source_color = vec4(0.003, 0.040, 0.082, 1.0);
@@ -75,16 +68,6 @@ varying float crest_mask;
 varying float steepness_mask;
 varying vec3 world_normal_out;
 
-const int WAVE_COUNT = 6;
-
-struct Wave {
-	vec2 direction;
-	float wavelength;
-	float steepness;
-	float speed;
-	float amplitude;
-};
-
 // --- Continuous noise (gradient/Perlin-style, quintic fade) ---
 // Avoids the blocky "quilt" look of value-noise grids by using gradients.
 vec2 hash22(vec2 p) {
@@ -125,82 +108,6 @@ float fbm(vec2 p) {
 	return v;
 }
 
-Wave make_wave(vec2 dir, float wavelength, float steepness, float speed, float amplitude) {
-	Wave wv;
-	wv.direction = normalize(dir);
-	wv.wavelength = wavelength;
-	wv.steepness = steepness;
-	wv.speed = speed;
-	wv.amplitude = amplitude;
-	return wv;
-}
-
-void get_waves(out Wave waves[WAVE_COUNT]) {
-	vec2 wd = wind_direction;
-	if (length(wd) < 0.001) {
-		wd = vec2(1.0, 0.0);
-	}
-	wd = normalize(wd);
-	vec2 wp = vec2(-wd.y, wd.x);
-
-	// Clear hierarchy: 2 dominant swells, 2 medium, 2 small surface details.
-	// Large swells define the silhouette (long wavelength, slow, broad).
-	waves[0] = make_wave(wd + wp * 0.08,      140.0, 0.12, 0.72, 1.60); // primary swell
-	waves[1] = make_wave(wd - wp * 0.28,       85.0, 0.10, 0.82, 0.75); // secondary swell
-	// Medium waves add shape variation without creating competing hills.
-	waves[2] = make_wave(wd + wp * 0.45,       32.0, 0.10, 1.05, 0.22);
-	waves[3] = make_wave(wd - wp * 0.60,       20.0, 0.09, 1.18, 0.12);
-	// Small surface detail (low amplitude; mostly affects normals/lighting).
-	waves[4] = make_wave(wd + wp * 0.85,        7.5, 0.07, 1.55, 0.035);
-	waves[5] = make_wave(-wp + wd * 0.25,        4.2, 0.05, 1.90, 0.018);
-}
-
-vec3 gerstner(vec2 pos_xz, float t, out vec3 normal_out, out float foam_accum, out float steep_accum) {
-	Wave waves[WAVE_COUNT];
-	get_waves(waves);
-
-	vec3 disp = vec3(0.0);
-	float nx = 0.0;
-	float ny = 0.0;
-	float nz = 0.0;
-	foam_accum = 0.0;
-	steep_accum = 0.0;
-
-	float speed_factor = global_speed * wind_speed;
-	float steepness_scale = wave_choppiness;
-
-	for (int i = 0; i < WAVE_COUNT; i++) {
-		Wave wv = waves[i];
-		vec2 d = wv.direction;
-		float k = TAU / wv.wavelength;
-		float amp = wv.amplitude * wave_height_scale;
-		float spd = wv.speed * speed_factor;
-		float phase = k * dot(d, pos_xz) + t * spd;
-		float c = cos(phase);
-		float s = sin(phase);
-		float q = clamp(wv.steepness * steepness_scale, 0.0, 1.1);
-
-		disp.x += q * amp * d.x * c;
-		disp.y += amp * s;
-		disp.z += q * amp * d.y * c;
-
-		float wa = k * amp;
-		nx += -d.x * wa * c;
-		nz += -d.y * wa * c;
-		ny += -q * wa * s;
-
-		// Crest/compression signal for foam (stronger on larger, steeper waves).
-		float crest = smoothstep(0.35, 1.0, s * 0.5 + 0.5);
-		float compression = clamp(q * wa * 6.0, 0.0, 1.0);
-		float scale_weight = smoothstep(0.02, 0.35, amp);
-		foam_accum += crest * compression * scale_weight * 2.2;
-		steep_accum += compression * scale_weight * 0.35;
-	}
-
-	normal_out = normalize(vec3(nx, 1.0 + ny, nz));
-	return disp;
-}
-
 float linearize_scene_depth(vec2 screen_uv, mat4 inv_proj, mat4 inv_view) {
 	float d = texture(DEPTH_TEXTURE, screen_uv).r;
 	// Godot 4 Vulkan/Forward+: depth is 0..1.
@@ -211,20 +118,12 @@ float linearize_scene_depth(vec2 screen_uv, mat4 inv_proj, mat4 inv_view) {
 	return world_pos4.y; // world Y of scene geometry
 }
 
-uniform sampler2D coast_map : repeat_disable,filter_linear;
-uniform bool has_coast = false;
-uniform vec2 coast_center;
-uniform float coast_extent = 386.;
-float bed_height(vec2 xz){
-	return textureLod(coast_map,(xz-coast_center)/coast_extent+.5,0.).r;
-}
-float swash_phase(vec2 xz,float bed,float t){
-	return fract(t/8.8-.139*clamp(bed,-5.,1.)+.042*sin(dot(xz,vec2(.078,.059))+t*.29));
-}
+#include "res://scenes/ocean/surf.gdshaderinc"
+
 void vertex() {
 	// Concentrate samples near the camera and stretch the outer ring into fog.
 	vec2 grid = VERTEX.xz / 1200.0;
-	VERTEX.xz = grid * (180.0 + 2450.0 * dot(grid,grid));
+	VERTEX.xz = grid * (71.0 + 520.0 * dot(grid,grid) + 2040.0 * pow(dot(grid,grid),2.0));
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float t = (wave_clock < 0.0 ? TIME : wave_clock) + time_offset;
 
@@ -237,10 +136,18 @@ void vertex() {
 	if(has_coast){
 		float bed=bed_height(world_pos.xz);
 		float shoal=smoothstep(-5.,-.1,bed);
-		float ph=swash_phase(world_pos.xz,bed,t);
-		float wash=smoothstep(0.,.29,ph)-smoothstep(.36,1.,ph);
-		float swash=wave_height_scale*(.91*wash-.28+.065*sin(t*.37));
-		disp.y=mix(disp.y,disp.y*.115+swash,shoal);
+		if(shoal>0.){
+			vec2 xz=world_pos.xz;
+			float swash=shore_surface(xz,bed,t,wave_height_scale);
+			disp.y=mix(disp.y,disp.y*.115+swash,shoal);
+			// Shade the steep front and gentler trailing face independently
+			// of the offshore Gerstner normals.
+			vec2 dx=vec2(.22,0.);
+			float east=shore_surface(xz+dx,bed_height(xz+dx),t,wave_height_scale);
+			float north=shore_surface(xz+dx.yx,bed_height(xz+dx.yx),t,wave_height_scale);
+			vec2 slope=clamp((vec2(east,north)-swash)/.22,vec2(-.65),vec2(.65));
+			n=normalize(vec3(n.x-slope.x*shoal,1.,n.z-slope.y*shoal));
+		}
 	}
 	VERTEX += disp;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -250,6 +157,23 @@ void vertex() {
 	world_normal_out = n;
 
 	NORMAL = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
+}
+
+// World-space bubbles: rings, translucent cores and a bright curved rim.
+// Each cell has an independent lifetime. Fade out before subpixel flicker.
+vec2 foam_cells(vec2 uv,float pressure,float footprint){
+	uv.x+=.43*mod(floor(uv.y),2.);
+	vec2 cell=floor(uv);
+	vec2 seed=hash22(cell)*.5+.5;
+	vec2 q=fract(uv)-.5-(seed-.5)*.38;
+	float dist=length(q);
+	float size=fract(seed.x*13.3+seed.y*5.);
+	float radius=.07+.205*size*size;
+	float life=smoothstep(seed.y*.97,seed.y*.97+.12,pressure);
+	float edge=1.-smoothstep(.025,.056+footprint,abs(dist-radius));
+	float core=1.-smoothstep(radius*.54,radius,dist);
+	float sparkle=1.-smoothstep(.02,.095+footprint,length(q-vec2(-.48,.66)*radius));
+	return vec2(edge*.78+sparkle,core)*life*(1.-smoothstep(.15,.55,footprint));
 }
 
 void fragment() {
@@ -334,30 +258,60 @@ void fragment() {
 
 	// --- Shore / object interaction (modular) ---
 	float shore_foam = 0.0;
+	float foam_light = 0.;
+	float pixel_size = max(length(dFdx(world_pos.xz)),length(dFdy(world_pos.xz)));
 	float shore_break = 0.0;
 	float object_foam = 0.0;
 	float wake_trail = 0.0;
 	float wet_contact = 0.0;
 	if (interaction_enabled > 0.5) {
-		// Depth-based shoreline interaction (works with any opaque terrain).
-		// Reuse `water_depth` computed from scene depth above.
-		if (clearance < shore_foam_width*1.8) {
-			vec2 uv = world_pos.xz;
-			float drift = fbm(uv*.31+wd*t*.14);
-			float lace = gnoise(uv*3.4+drift*3.+t*.24);
-			float z = clearance / max(.1,shore_foam_width);
-			// Decreasing depth contours travel toward the beach. The leading
-			// edge holds a thin white line while bubbles break up behind it.
-			float cycle = swash_phase(uv,world_pos.y-local_depth,t);
-			float phase = (cycle-.24)*6.283+z*2.1+(drift-.5)*2.7;
-			float residue = 1.-smoothstep(.43,.98,cycle);
-			float lip = 1.-smoothstep(.015,.11,z+.09*(lace-.5));
-			float roller = smoothstep(.70,.99,cos(phase));
-			float bubbles = smoothstep(.37,.67,lace*.52+drift*.48);
-			float sheet = (1.-smoothstep(.08,.68,z))*bubbles;
-			float breaker = roller*(.14+.86*bubbles)*(1.-smoothstep(.14,1.2,z));
-			shore_foam = (lip*(.26+.54*bubbles)+sheet*(.34+.42*residue)+breaker*.79)*shore_foam_strength;
-			shore_break = breaker*shore_break_strength;
+		if (clearance < shore_foam_width*2.2) {
+			vec2 xz=world_pos.xz;
+			float bed=world_pos.y-local_depth;
+			float z=clearance/max(.1,shore_foam_width);
+			float cycle=swash_phase(xz,bed,t);
+			float ft=front_time(xz,bed,t);
+			float age=fract(ft+.5)-.5;
+			float power=break_zone(bed)*front_gain(ft)*min(1.,breaker_height*6.)*min(1.,wave_height_scale*2.);
+			vec2 dx=vec2(.55,0.);
+			vec2 gradient=vec2(bed_height(xz+dx)-bed_height(xz-dx),
+				bed_height(xz+dx.yx)-bed_height(xz-dx.yx));
+			vec2 inland=gradient/max(.05,length(gradient));
+			// Advection follows the local beach normal and reverses on the ebb.
+			float surge=sin(6.283185*(cycle-.106));
+			vec2 flow=xz-inland*(.47*surge+.09*sin(ft*6.283185));
+			float drift=fbm(flow*.59+wd*t*.083);
+			vec2 warped=flow+vec2(drift-.5,gnoise(flow*.87-wd*t*.09)-.5)*.48;
+			float lace=fbm(warped*2.65+wp*t*.12);
+			float churn=age+.066*(drift-.5)+.038*(lace-.5);
+			float roller=smoothstep(-.045,.005,churn)*(1.-smoothstep(.005,.105,churn));
+			float trace=smoothstep(-.04,.02,churn)*(1.-smoothstep(.035,.43,churn));
+			float lip=1.-smoothstep(.008,.114,z+.12*(lace-.5)+.11*(drift-.5));
+			// A rock occludes the submerged sand much sooner than the
+			// height field predicts. Break the contact foam into small eddies.
+			float contact=(1.-smoothstep(.025,.42,water_depth))*
+				smoothstep(.08,.29,local_depth)*smoothstep(.25,.59,lace+.22*(drift-.5));
+			lip=max(lip,contact*(.58+.42*roller));
+			float sheet=(1.-smoothstep(.03,.53,z))*(.42+.5*(1.-smoothstep(.4,.95,cycle)));
+			float density=clamp((roller*.66+trace*.52)*power+lip*.74+sheet*.57,0.,1.);
+			float flecks=gnoise(warped*9.+drift+wd*t*.37);
+			float coverage=smoothstep(.63,.91,density*.64+drift*.35+lace*.41+flecks*.09);
+			float fine=0.;
+			if(pixel_size<.075 && density>.016){
+				float patch_pressure=density*(.54+.8*lace)+.4*(flecks-.5);
+				// Break up the regular spacing of the larger pockets.
+				vec2 froth=warped+vec2(flecks-.5,gnoise(warped*5.2+drift)-.5)*.084;
+				vec2 cells=foam_cells(mat2(vec2(.57,-.82),vec2(.82,.57))*froth*8.9,
+					patch_pressure,pixel_size*8.9);
+				vec2 micro=foam_cells(mat2(vec2(.8,.6),vec2(-.6,.8))*warped*19.8,
+					patch_pressure*1.56,pixel_size*19.8);
+				fine=cells.x*.64+micro.x*.59-cells.y*.44-micro.y*.3;
+				foam_light=(cells.x+micro.x)*density*.17*min(1.,shore_foam_strength);
+			}
+			float turbid=clamp(.21*density+.69*coverage+.17*lip+.18*roller*power,0.,1.)*(.87+.19*flecks);
+			shore_foam=clamp(turbid+fine*smoothstep(.02,.32,density),0.,1.)*shore_foam_strength;
+			shore_break=power*(roller+.56*trace)*shore_break_strength;
+			base_water=mix(base_water,vec3(.105,.56,.52),.27*trace*power);
 		}
 
 		float shore_noise = interaction_count > 0 ? gnoise(world_pos.xz*.43+t*.14) : .5;
@@ -426,9 +380,9 @@ void fragment() {
 	foam_mask *= smoothstep(-0.12, 0.90, wave_height * 0.35 + 0.25);
 
 	// Add shore/object/wake foam (separate sources, combined into visible foam).
-	float interaction_foam = clamp(shore_foam + object_foam + wake_trail, 0.0, 2.0);
+	float interaction_foam = clamp(object_foam + wake_trail, 0.0, 2.0);
 	float interaction_foam_mask = smoothstep(0.10, 0.75, interaction_foam);
-	foam_mask = clamp(max(foam_mask, interaction_foam_mask * 0.86), 0.0, 1.0);
+	foam_mask = clamp(max(max(foam_mask, interaction_foam_mask * 0.86),shore_foam), 0.0, 1.0);
 
 	// Environment integration:
 	// Let PBR/sky reflections carry most of the reflected look.
@@ -482,6 +436,6 @@ void fragment() {
 		METALLIC = metallic;
 		ROUGHNESS = clamp(mix(roughness, 0.50, foam_mask) + (1.0 - world_normal_out.y) * 0.03 + shore_break * 0.08, 0.02, 1.0);
 		SPECULAR = specular_strength * mix(1.0, 0.35, foam_mask);
-		EMISSION = foam_color.rgb * foam_mask * 0.02;
+		EMISSION = foam_color.rgb * (foam_mask * 0.035+foam_light);
 	}
 }

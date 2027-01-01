@@ -31,7 +31,9 @@ Change world_seed on Main to explore another archipelago. The same Godot version
 - island.gd produces 193 by 193 samples at 2 m spacing. Bent chains, domain warping and variable uplift define the relief. A downhill runoff pass incises and deposits sediment. This is a simplified model without lake simulation. Terrain has three coarser index buffers. Heightfields cannot represent caves or overhangs. Vegetation remains visual only. The shared palm, canopy, understory and grass meshes are generated at startup. Plant roots use seeded offsets and sample the terrain triangles.
 - outcrop.gd builds individually capped, overlapping stone shells in the island worker. Each bottom cap sits below the minimum height of the terrain cells under its footprint. world.gd creates one static triangle collider per rocky island from the rendered rock mesh. Keep displacement in the generator so physics follows the visible surface.
 - scenes/ocean uses six Gerstner waves and a camera-following grid. The shader and CPU sampler share a clock. For future hull physics, get_wave_height samples undisplaced XZ coordinates. Account for horizontal displacement when precise contact matters.
-- Six profiles cover sheltered islands, broken reefs, steep spines, hooks, atolls and table islands. The ocean and controller derive from PirateTest. The occupied cell shares its collision samples with the ocean for shoaling and swash. The 8.8 second shoreline cycle includes a shorter advance, brief crest and longer return. Other cells use scene depth. This approximates breaking waves.
+- Six profiles cover sheltered islands, broken reefs, steep spines, hooks, atolls and table islands. The ocean and controller derive from PirateTest. The occupied cell shares its collision samples with the ocean for shoaling and swash. The 8.8 second shoreline cycle includes a shorter advance, brief crest and longer return. Two smaller spilling fronts travel up the underwater slope per cycle. The first adds up to 19 cm of lift at the default settings. Adjust breaker_height on Ocean to tune this. Other cells use scene depth. The crest, foam and spray approximate spilling waves without a fluid simulation.
+
+The player and host sample shore_surface in ocean_controller.gd. Keep it synchronized with surf.gdshaderinc, which drives the water mesh and nearby spray. The spray is a single camera-local batch with world-anchored trajectories. Foam and spray are procedural visual effects driven by the shared wave clock, with no particle replication.
 
 ## Material pipeline
 
@@ -49,9 +51,12 @@ godot --headless --script tools/test_movement.gd
 python tools/test_sessions.py
 godot --headless --script check.gd
 godot --resolution 1280x720 --script check.gd
+godot --resolution 1280x720 --script tools/test_surf.gd
 godot --headless --export-pack "Windows Desktop" build/PirateGame.pck
 godot --headless --main-pack build/PirateGame.pck --quit-after 150
 ```
+
+The surf test compares 4,096 CPU and GPU shoreline height samples, then renders an 8.8 second cycle and saves selected frames in build/surf. Append `-- --video` to write all 264 PNG frames at 30 samples per second.
 
 The session runner starts a host and guests in separate processes on loopback UDP 29471 and 29472. Pass a Godot console executable path as its first argument if needed. The movement test uses a flat floor, two ledges and a moving platform.
 
