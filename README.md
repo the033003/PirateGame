@@ -1,5 +1,12 @@
 # Pirate Game
 
+Game name ideas:
+
+- Tide or Die
+- Tide Flies
+- Sea's the day (already used)
+- Ship Happens (already used)
+
 Open project.godot with Godot 4.8 Standard and press F5. The project uses Forward+ and GDScript. No addons are required. Allow the first texture import to finish.
 
 Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is automatic. V toggles survey flight in solo play. In flight Space ascends and Ctrl descends. Escape toggles mouse capture.
