@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cklht8rop5gpp"
-path.s3tc="res://.godot/imported/Grass001.jpg-f2efde13e141fc53f0bb223fe668bfc4.s3tc.ctex"
+uid="uid://cao6lu73lfod8"
+path.s3tc="res://.godot/imported/rock_face_surface.png-8d283b3c603d2bb645230acabf7000e8.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://textures/Grass001.jpg"
-dest_files=["res://.godot/imported/Grass001.jpg-f2efde13e141fc53f0bb223fe668bfc4.s3tc.ctex"]
+source_file="res://textures/rock_face_surface.png"
+dest_files=["res://.godot/imported/rock_face_surface.png-8d283b3c603d2bb645230acabf7000e8.s3tc.ctex"]
 
 [params]
 
@@ -23,7 +23,7 @@ compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=2
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1

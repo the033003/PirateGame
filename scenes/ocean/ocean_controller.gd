@@ -177,6 +177,39 @@ var _interaction_sources: Array[Dictionary] = []
 var _next_interaction_id: int = 1
 
 
+# Only the occupied cell needs fine shoaling. Every island ends before
+# the cell boundary. Reuse the collision samples instead of a second bake.
+var coast := Image.new()
+var coast_center := Vector2.ZERO
+var coast_step := 1.0
+
+func set_coast(land: Node3D) -> void:
+	var mat := _get_shader_material()
+	coast = Image.new()
+	mat.set_shader_parameter("has_coast",land!=null)
+	if not land:
+		return
+	var body := land.get_child(0) as StaticBody3D
+	var shape := body.get_child(0).shape as HeightMapShape3D
+	coast_step = body.scale.x
+	coast_center = Vector2(land.position.x,land.position.z)
+	coast = Image.create_from_data(shape.map_width,shape.map_depth,false,Image.FORMAT_RF,shape.map_data.to_byte_array())
+	mat.set_shader_parameter("coast_map",ImageTexture.create_from_image(coast))
+	mat.set_shader_parameter("coast_center",coast_center)
+	mat.set_shader_parameter("coast_extent",coast_step*shape.map_width)
+
+func bed_height(xz: Vector2) -> float:
+	if coast.is_empty():
+		return -56.
+	var p := (xz-coast_center)/coast_step+Vector2(coast.get_size()-Vector2i.ONE)*.5
+	var a := Vector2i(p.floor())
+	if a.x<0 or a.y<0 or a.x>=coast.get_width()-1 or a.y>=coast.get_height()-1:
+		return -56.
+	var f := p-Vector2(a)
+	var lo := lerpf(coast.get_pixelv(a).r,coast.get_pixelv(a+Vector2i.RIGHT).r,f.x)
+	var hi := lerpf(coast.get_pixelv(a+Vector2i.DOWN).r,coast.get_pixelv(a+Vector2i.ONE).r,f.x)
+	return lerpf(lo,hi,f.y)
+
 var wave_clock := 0.0
 
 func _process(delta: float) -> void:
@@ -336,6 +369,9 @@ func get_wave_displacement(world_xz: Vector2, time_seconds: float = -1.0) -> Vec
 		disp.y += amp * s
 		disp.z += q * amp * d.y * c
 
+	var bed := bed_height(world_xz)
+	var influence := smoothstep(-5.,-.1,bed)
+	disp.y = lerpf(disp.y,disp.y*.43+.42*wave_height_scale*sin(t*1.62-bed*3.1),influence)
 	return disp
 
 

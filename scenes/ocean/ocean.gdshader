@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D DEPTH_TEXTURE : hint_depth_texture, filter_linear_mipmap;
 
@@ -211,6 +211,13 @@ float linearize_scene_depth(vec2 screen_uv, mat4 inv_proj, mat4 inv_view) {
 	return world_pos4.y; // world Y of scene geometry
 }
 
+uniform sampler2D coast_map : repeat_disable,filter_linear;
+uniform bool has_coast = false;
+uniform vec2 coast_center;
+uniform float coast_extent = 386.;
+float bed_height(vec2 xz){
+	return textureLod(coast_map,(xz-coast_center)/coast_extent+.5,0.).r;
+}
 void vertex() {
 	// Concentrate samples near the camera and stretch the outer ring into fog.
 	vec2 grid = VERTEX.xz / 1200.0;
@@ -224,6 +231,11 @@ void vertex() {
 	// Pure Gerstner displacement: continuous across the mesh (no lattice/domain-warp seams).
 	vec3 disp = gerstner(world_pos.xz, t, n, foam_accum, steep_accum);
 
+	if(has_coast){
+		float bed=bed_height(world_pos.xz);
+		float shoal=smoothstep(-5.,-.1,bed);
+		disp.y=mix(disp.y,disp.y*.43+.42*wave_height_scale*sin(t*1.62-bed*3.1),shoal);
+	}
 	VERTEX += disp;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wave_height = disp.y;
@@ -262,7 +274,15 @@ void fragment() {
 	frag_view.xyz /= frag_view.w;
 	float linear_frag_depth = -frag_view.z;
 	float water_depth = max(linear_scene_depth - linear_frag_depth, 0.0);
-	float depth_factor = clamp(1.0 - exp(-water_depth * 1.18 / max(shallow_depth_fade, 0.001)), 0.0, 1.0);
+	// Vertical clearance sets the breaker zone. Optical path length controls
+	// transmission, so a grazing view reflects more than a view down into sand.
+	float clearance = max(0., world_pos.y - (INV_VIEW_MATRIX * vec4(depth_view.xyz,1.)).y);
+	float local_depth = has_coast ? max(0.,world_pos.y-bed_height(world_pos.xz)) : 56.;
+	float near_beach = 1.-smoothstep(6.,18.,local_depth);
+	// A grazing ray can miss the bottom entirely. Fade to the local
+	// bathymetry before calculating absorption to avoid a hard cyan seam.
+	clearance = mix(min(clearance,32.),local_depth,near_beach);
+	float depth_factor = 1. - exp(-(mix(min(water_depth,36.),clearance*1.65,near_beach) + clearance*.6) / max(shallow_depth_fade,.01));
 
 	vec3 base_water = mix(shallow_color.rgb, deep_color.rgb, depth_factor);
 	// Height tint: subtle lift on swell crests (broad, not noisy).
@@ -315,20 +335,24 @@ void fragment() {
 	if (interaction_enabled > 0.5) {
 		// Depth-based shoreline interaction (works with any opaque terrain).
 		// Reuse `water_depth` computed from scene depth above.
-		float wd_geometric = water_depth * max(0.28, abs((INV_VIEW_MATRIX * vec4(V,0.0)).y)); // positive when water is above scene
-		float shore_band = 1.0 - smoothstep(0.0, shore_foam_width, wd_geometric);
-		float shallow_band = 1.0 - smoothstep(0.0, shore_foam_width * 2.5, wd_geometric);
-		shore_band = clamp(shore_band, 0.0, 1.0) * step(0.0, wd_geometric);
-		shallow_band = clamp(shallow_band, 0.0, 1.0) * step(-0.5, wd_geometric);
+		if (clearance < shore_foam_width*1.8) {
+			vec2 uv = world_pos.xz;
+			float drift = fbm(uv*.31+wd*t*.14);
+			float lace = gnoise(uv*3.4+drift*3.+t*.24);
+			float z = clearance / max(.1,shore_foam_width);
+			// Decreasing depth contours travel toward the beach. The leading
+			// edge holds a thin white line while bubbles break up behind it.
+			float phase = z*5.4+t*1.62+drift*3.9;
+			float lip = 1.-smoothstep(.015,.11,z+.09*(lace-.5));
+			float roller = smoothstep(.70,.99,cos(phase));
+			float bubbles = smoothstep(.37,.67,lace*.52+drift*.48);
+			float sheet = (1.-smoothstep(.08,.68,z))*bubbles;
+			float breaker = roller*(.14+.86*bubbles)*(1.-smoothstep(.14,1.2,z));
+			shore_foam = (lip*(.26+.54*bubbles)+sheet*.65+breaker*.76)*shore_foam_strength;
+			shore_break = breaker*shore_break_strength;
+		}
 
-		// Animated shore break / wash: wave pushes foam up the slope.
-		float shore_noise = fbm(world_pos.xz * 0.18 + vec2(t * 0.05, -t * 0.03));
-		float wash_phase = sin(dot(world_pos.xz, wd * 0.18) - t * 0.9 + shore_noise * 2.5);
-		float wash = smoothstep(-0.2, 0.8, wash_phase) * shore_band;
-		shore_foam = shore_band * mix(0.35, 1.0, shore_noise) * shore_foam_strength;
-		shore_foam += wash * 0.6 * shore_foam_strength;
-		shore_break = shallow_band * shore_break_strength * (0.4 + 0.6 * wash);
-
+		float shore_noise = interaction_count > 0 ? gnoise(world_pos.xz*.43+t*.14) : .5;
 		// Dynamic interaction sources (ships, rocks, wake emitters).
 		for (int i = 0; i < MAX_INTERACTIONS; i++) {
 			if (i >= interaction_count) { break; }
@@ -396,7 +420,7 @@ void fragment() {
 	// Add shore/object/wake foam (separate sources, combined into visible foam).
 	float interaction_foam = clamp(shore_foam + object_foam + wake_trail, 0.0, 2.0);
 	float interaction_foam_mask = smoothstep(0.10, 0.75, interaction_foam);
-	foam_mask = clamp(max(foam_mask, interaction_foam_mask * 0.95), 0.0, 1.0);
+	foam_mask = clamp(max(foam_mask, interaction_foam_mask * 0.86), 0.0, 1.0);
 
 	// Environment integration:
 	// Let PBR/sky reflections carry most of the reflected look.
@@ -444,6 +468,8 @@ void fragment() {
 		SPECULAR = 0.0;
 		METALLIC = 0.0;
 	} else {
+		float transmission = exp(-.29*water_depth-.15*clearance);
+		ALPHA = clamp(1.-transmission*(1.-fresnel)*(1.-foam_mask),.055,1.) * smoothstep(0.,.11,water_depth);
 		ALBEDO = color;
 		METALLIC = metallic;
 		ROUGHNESS = clamp(mix(roughness, 0.50, foam_mask) + (1.0 - world_normal_out.y) * 0.03 + shore_break * 0.08, 0.02, 1.0);

@@ -15,9 +15,12 @@ var pending: Array[Vector2i] = []
 
 func _ready() -> void:
 	terrain.shader = preload("res://terrain.gdshader")
-	terrain.set_shader_parameter("grass",preload("res://textures/Grass001.jpg"))
-	terrain.set_shader_parameter("sand",preload("res://textures/Ground054.jpg"))
-	terrain.set_shader_parameter("rock",preload("res://textures/Rock030.jpg"))
+	terrain.set_shader_parameter("grass",preload("res://textures/grass_ground.png"))
+	terrain.set_shader_parameter("sand",preload("res://textures/coast_sand_01.png"))
+	terrain.set_shader_parameter("rock",preload("res://textures/rock_face.png"))
+	terrain.set_shader_parameter("grass_surface",preload("res://textures/grass_ground_surface.png"))
+	terrain.set_shader_parameter("sand_surface",preload("res://textures/coast_sand_01_surface.png"))
+	terrain.set_shader_parameter("rock_surface",preload("res://textures/rock_face_surface.png"))
 	for model in [rock,shrub]:
 		model.radius = 1
 		model.height = 2
@@ -26,6 +29,7 @@ func _ready() -> void:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://scatter.gdshader")
 		material.set_shader_parameter("foliage",model==shrub)
+		material.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
 		model.material = material
 	palm = preload("res://palm.gd").create()
 	$Player.ocean = $Ocean
@@ -36,6 +40,7 @@ func _ready() -> void:
 
 func refresh(cell: Vector2i) -> void:
 	focus = cell
+	$Ocean.set_coast(active.get(cell))
 	for c in active.keys():
 		if Vector2i(c).distance_squared_to(cell)>8:
 			active[c].queue_free()
@@ -91,10 +96,12 @@ func install(c: Vector2i, data: Island) -> void:
 	add_batch(land,shrub,data.bushes)
 	add_child(land)
 	active[c] = land
+	if c==focus:
+		$Ocean.set_coast(land)
 	if c == Vector2i.ZERO and not spawned:
 		spawned = true
 		$Player.position = data.spawn+Vector3.UP*1.0
-		$Player.face_heading(atan2(data.spawn.x,data.spawn.z) + 0.68)
+		$Player.face_heading(atan2(data.spawn.x,data.spawn.z) + 0.96)
 		$Player.set_spawn_here()
 		$Player.set_physics_process(true)
 		$Player.set_input_enabled(true)

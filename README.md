@@ -15,7 +15,13 @@ Change world_seed on Main to explore another archipelago. The same Godot version
 - world.gd prioritizes nearby 660 m cells, runs two worker jobs at most and installs one completed island per frame. It streams up to 21 requested cells with an eviction buffer of up to 25 total. Geometry, heightmap collisions and batched decorations belong to each cell.
 - island.gd produces 193 by 193 samples at 2 m spacing. Bent chains, domain warping and variable uplift define the relief. A downhill runoff pass incises and deposits sediment. This is a simplified model without lake simulation. Terrain has three coarser index buffers. Heightfields cannot represent caves or overhangs. Rocks and vegetation are visual only.
 - scenes/ocean uses six Gerstner waves and a camera-following grid. The shader and CPU sampler share a clock. For future hull physics, get_wave_height samples undisplaced XZ coordinates. Account for horizontal displacement when precise contact matters.
-- The sand, grass and rock albedos are Ground054, Grass001 and Rock030 from [ambientCG](https://ambientcg.com/license), CC0 1.0. The ocean and controller derive from the supplied PirateTest project.
+- Six profiles cover sheltered islands, broken reefs, steep spines, hooks, atolls and table islands. The ocean and controller derive from PirateTest. The occupied cell shares its collision samples with the ocean for shoaling and swash. Other cells use scene depth. This approximates breaking waves.
+
+## Material pipeline
+
+The checked-in textures are sufficient to play or export. To regenerate them from the root, run `python tools/bake.py` with Git, Rust 1.95+, Python 3 and Godot 4.8 available. An optional first argument selects the Godot console binary. The script uses build/mapsynth as a dedicated disposable checkout.
+
+[MapSynth](https://github.com/xirtus/Mapsynth/tree/4b2b4022cc9e6c66f907776ca4c65d90fd8e9e4d) is an MPL-2.0 build tool. We bake its coast_sand_01, grass_ground and rock_face presets offline at 512 square. The game contains generated maps only. Each surface uses one RGB albedo and one linear RGB texture holding OpenGL normal XY and roughness. Keep normal map detection off on packed maps to preserve blue. Godot generates mipmaps and compresses for desktop. The toolchain, temporary images and checkout stay out of exports.
 
 ## Verification and export
 
@@ -29,6 +35,6 @@ godot --headless --export-pack "Windows Desktop" build/PirateGame.pck
 godot --headless --main-pack build/PirateGame.pck --quit-after 150
 ```
 
-The graphical check also saves aerial, water and player views to user://view0.png through view2.png. The tests cover ground contact, swimming, streaming, exact height regeneration and additional seed boundaries.
+The graphical check saves aerial, water and player views to user://view0.png through view4.png, including two phases at one shoreline. The tests cover ground contact, swimming, streaming, exact height regeneration and additional seed boundaries. Headless tests regenerate 27 cells in reverse order and compare terrain and scatter signatures. Append `-- --profile-coast` to the graphical check to time 120 rendered frames after warmup.
 
 Create build/ before exporting. Install matching 4.8 release templates for a standalone Windows build. Run `godot --headless --export-release "Windows Desktop" build/PirateGame.exe`. Ship the executable and data pack together. Measure both the final ZIP and extracted directory against the 500 MB compressed target and 1 GB preferred installed budget. The pack alone excludes the engine.
