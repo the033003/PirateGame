@@ -24,6 +24,16 @@ void fragment(){
 	vec3 basalt=grain*vec3(1.03,1.55,2.)+vec3(.023,.023,.025);
 	vec3 iron=grain*vec3(1.6,1.65,1.48);
 	vec3 stone=mix(basalt,iron,smoothstep(.075,.23,fleck));
+	// World-aligned, dipping mineral beds continue across adjacent shells.
+	float band=p.y*.69+p.x*.112+sin(p.z*.32)*.24+.41*fleck+.18*grain.r;
+	band+=sin(p.x*.62+p.y*.47)*.053+sin(p.y*1.36)*.126;
+	float line=abs(fract(band)-.5);
+	float aa=max(.004,fwidth(band));
+	float crack=1.-smoothstep(.007,.024+aa,line);
+	float exposure=(1.-smoothstep(.04,.26,aa))*(1.-abs(n.y));
+	exposure*=smoothstep(.066,.162,fleck);
+	stone*=1.-exposure*crack*.39;
+	stone+=vec3(.057,.047,.032)*exposure*(1.-smoothstep(.008,.031+aa,abs(line-.056)))*smoothstep(.08,.21,fleck);
 	ALBEDO=mix(stone,vec3(.125,.155,.056),lichen*.82)*COLOR.r*COLOR.g*(1.-.54*wet);
 	ROUGHNESS=mix(clamp(dot(w,vec3(a.b,b.b,c.b)),.64,.96),.28,wet);
 	NORMAL=normalize(mat3(VIEW_MATRIX)*(n+micro*1.27));

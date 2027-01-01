@@ -218,6 +218,9 @@ uniform float coast_extent = 386.;
 float bed_height(vec2 xz){
 	return textureLod(coast_map,(xz-coast_center)/coast_extent+.5,0.).r;
 }
+float swash_phase(vec2 xz,float bed,float t){
+	return fract(t/8.8-.139*clamp(bed,-5.,1.)+.042*sin(dot(xz,vec2(.078,.059))+t*.29));
+}
 void vertex() {
 	// Concentrate samples near the camera and stretch the outer ring into fog.
 	vec2 grid = VERTEX.xz / 1200.0;
@@ -234,7 +237,10 @@ void vertex() {
 	if(has_coast){
 		float bed=bed_height(world_pos.xz);
 		float shoal=smoothstep(-5.,-.1,bed);
-		disp.y=mix(disp.y,disp.y*.43+.42*wave_height_scale*sin(t*1.62-bed*3.1),shoal);
+		float ph=swash_phase(world_pos.xz,bed,t);
+		float wash=smoothstep(0.,.29,ph)-smoothstep(.36,1.,ph);
+		float swash=wave_height_scale*(.91*wash-.28+.065*sin(t*.37));
+		disp.y=mix(disp.y,disp.y*.115+swash,shoal);
 	}
 	VERTEX += disp;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -342,13 +348,15 @@ void fragment() {
 			float z = clearance / max(.1,shore_foam_width);
 			// Decreasing depth contours travel toward the beach. The leading
 			// edge holds a thin white line while bubbles break up behind it.
-			float phase = z*5.4+t*1.62+drift*3.9;
+			float cycle = swash_phase(uv,world_pos.y-local_depth,t);
+			float phase = (cycle-.24)*6.283+z*2.1+(drift-.5)*2.7;
+			float residue = 1.-smoothstep(.43,.98,cycle);
 			float lip = 1.-smoothstep(.015,.11,z+.09*(lace-.5));
 			float roller = smoothstep(.70,.99,cos(phase));
 			float bubbles = smoothstep(.37,.67,lace*.52+drift*.48);
 			float sheet = (1.-smoothstep(.08,.68,z))*bubbles;
 			float breaker = roller*(.14+.86*bubbles)*(1.-smoothstep(.14,1.2,z));
-			shore_foam = (lip*(.26+.54*bubbles)+sheet*.65+breaker*.76)*shore_foam_strength;
+			shore_foam = (lip*(.26+.54*bubbles)+sheet*(.34+.42*residue)+breaker*.79)*shore_foam_strength;
 			shore_break = breaker*shore_break_strength;
 		}
 

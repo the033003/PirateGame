@@ -56,6 +56,8 @@ func set_spawn_here() -> void:
 	_spawn_transform = global_transform
 
 func face_heading(heading: float) -> void:
+	_pitch = 0.
+	camera_pivot.rotation.x = 0.
 	_yaw = heading
 	rotation.y = heading
 

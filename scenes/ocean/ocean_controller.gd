@@ -371,9 +371,17 @@ func get_wave_displacement(world_xz: Vector2, time_seconds: float = -1.0) -> Vec
 
 	var bed := bed_height(world_xz)
 	var influence := smoothstep(-5.,-.1,bed)
-	disp.y = lerpf(disp.y,disp.y*.43+.42*wave_height_scale*sin(t*1.62-bed*3.1),influence)
+	# Shoaling damps offshore swells. At the beach use a quick uprush,
+	# a short high stand and a longer return. Mirror ocean.gdshader.
+	var phase := swash_phase(world_xz,bed,t)
+	var wash := smoothstep(0.,.29,phase)-smoothstep(.36,1.,phase)
+	var swash := wave_height_scale*(.91*wash-.28+.065*sin(t*.37))
+	disp.y = lerpf(disp.y,disp.y*.115+swash,influence)
 	return disp
 
+
+func swash_phase(xz: Vector2, bed: float, t: float) -> float:
+	return fposmod(t/8.8-.139*clampf(bed,-5.,1.)+.042*sin(xz.dot(Vector2(.078,.059))+t*.29),1.)
 
 func get_wave_height(world_xz: Vector2, time_seconds: float = -1.0) -> float:
 	## Convenience: returns only the vertical wave displacement.

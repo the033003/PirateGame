@@ -1,7 +1,8 @@
 extends Node3D
 
 const Island := preload("res://island.gd")
-const SPACING := 660
+const Layout := preload("res://archipelago.gd")
+const SPACING := Layout.SPACING
 @export var world_seed := 1337
 var active := {}
 var jobs := {}
@@ -13,6 +14,10 @@ var grass: ArrayMesh
 var canopy: ArrayMesh
 var spawned := false
 var focus := Vector2i(99999,99999)
+var epoch := 0
+var retired: Array[int] = []
+var banner := Label.new()
+var banner_time := 0.
 var pending: Array[Vector2i] = []
 
 func _ready() -> void:
@@ -30,7 +35,28 @@ func _ready() -> void:
 	shrub = preload("res://palm.gd").new().create("understory")
 	grass = preload("res://palm.gd").new().create("grass")
 	canopy = preload("res://palm.gd").new().create("canopy")
+	banner.position = Vector2(24,22)
+	banner.add_theme_font_size_override("font_size",22)
+	banner.add_theme_constant_override("outline_size",6)
+	banner.add_theme_color_override("font_outline_color",Color("102838"))
+	add_child(banner)
 	$Player.ocean = $Ocean
+	start_seed(world_seed)
+
+func start_seed(number: int) -> void:
+	epoch+=1
+	world_seed=number
+	spawned=false
+	banner.text = "Generating islands   /   Seed %d" % world_seed
+	banner.show()
+	for job in jobs.values():
+		retired.append(job.id)
+	jobs.clear()
+	for land in active.values():
+		remove_child(land)
+		land.queue_free()
+	active.clear()
+	$Player.set_flying(false)
 	$Player.set_physics_process(false)
 	$Player.set_input_enabled(false)
 	$Player.position = Vector3(0,40,150)
@@ -47,11 +73,18 @@ func refresh(cell: Vector2i) -> void:
 	for x in range(-2,3):
 		for y in range(-2,3):
 			var c := cell + Vector2i(x,y)
-			if c.distance_squared_to(cell)<=5 and not active.has(c) and not jobs.has(c):
+			if c.distance_squared_to(cell)<=5 and not active.has(c) and not jobs.has(c) and Layout.occupied(c,world_seed):
 				pending.append(c)
 	pending.sort_custom(func(a,b): return a.distance_squared_to(cell)<b.distance_squared_to(cell))
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
+	if spawned and banner.visible:
+		banner_time-=dt
+		banner.visible=banner_time>0.
+	for id in retired.duplicate():
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+			retired.erase(id)
 	var pos: Vector3 = $Player.position
 	var cell := Vector2i((Vector2(pos.x,pos.z)/SPACING).round())
 	if cell != focus:
@@ -65,7 +98,7 @@ func _process(_dt: float) -> void:
 				install(c,jobs[c].data)
 			jobs.erase(c)
 			break
-	while jobs.size()<2 and not pending.is_empty():
+	while jobs.size()+retired.size()<2 and not pending.is_empty():
 		var c: Vector2i = pending.pop_front()
 		var data := Island.new()
 		var key := hash(Vector3i(c.x,world_seed,c.y))
@@ -78,7 +111,7 @@ func install(c: Vector2i, data: Island) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data.arrays,[],data.lods)
 	land.mesh = mesh
 	land.material_override = terrain
-	land.position = Vector3(c.x,0,c.y)*SPACING+data.offset
+	land.position = Layout.center(c,data.offset)
 	var body := StaticBody3D.new()
 	var col := CollisionShape3D.new()
 	var shape := HeightMapShape3D.new()
@@ -99,12 +132,28 @@ func install(c: Vector2i, data: Island) -> void:
 	if c==focus:
 		$Ocean.set_coast(land)
 	if c == Vector2i.ZERO and not spawned:
-		spawned = true
-		$Player.position = data.spawn+Vector3.UP*1.0
-		$Player.face_heading(atan2(data.spawn.x,data.spawn.z) + 0.96)
+		land_player(body,data.spawn,epoch)
+
+func land_player(body: StaticBody3D, target: Vector3, generation: int) -> void:
+	# Wait for the new physics shape. Ignore callbacks from superseded seeds.
+	while generation==epoch:
+		await get_tree().physics_frame
+		if generation!=epoch:
+			return
+		var query := PhysicsRayQueryParameters3D.create(target+Vector3.UP*4.,target-Vector3.UP*3.)
+		query.exclude = [$Player.get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.get("collider")!=body or hit.position.y<1.8 or hit.normal.y<.78:
+			continue
+		$Player.teleport_to(hit.position+Vector3.UP*.1)
+		$Player.face_heading(atan2(target.x,target.z)+.96)
 		$Player.set_spawn_here()
 		$Player.set_physics_process(true)
 		$Player.set_input_enabled(true)
+		spawned = true
+		banner.text="Seed %d     N  Next     Shift + N  Previous" % world_seed
+		banner_time=3.
+		return
 
 # One static body per island. Geometry already includes all transforms.
 func add_geology(land: Node3D, data: Island) -> void:
@@ -145,9 +194,14 @@ func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> voi
 	land.add_child(grove)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel"):
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_F6,KEY_N]:
+		start_seed(world_seed+(-1 if event.shift_pressed else 1))
+		get_viewport().set_input_as_handled()
+	elif spawned and event.is_action_pressed("ui_cancel"):
 		$Player.set_input_enabled(Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED)
 
 func _exit_tree() -> void:
+	for id in retired:
+		WorkerThreadPool.wait_for_task_completion(id)
 	for job in jobs.values():
 		WorkerThreadPool.wait_for_task_completion(job.id)

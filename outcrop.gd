@@ -17,7 +17,7 @@ func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step
 	var center := frame.origin
 	var extent := frame.basis.get_scale()
 	var cliff := extent.y>1.
-	var count := 12 if cliff else 10
+	var count := 15 if cliff else 11
 	var start := vertices.size()
 	blocks.append(start)
 	# Use the lowest terrain vertex in all cells under the footprint. This
@@ -44,7 +44,7 @@ func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step
 		var d := Vector3(cos(a),0,sin(a))
 		var scale := rng.randf_range(.89,1.05)
 		if i==notch:
-			scale *= .72
+			scale *= .64
 		directions.append(d.sign()*Vector3(pow(absf(d.x),exponent),0.,pow(absf(d.z),exponent))*scale)
 	# Lower apron, broken bedding seam, cap bevel and tilted crown.
 	var profile: Array[Vector2] = [Vector2(.95,-1.),Vector2(1.,.03),Vector2(.91,.39),Vector2(.83,.44),Vector2(.96,.5),Vector2(.87,.84),Vector2(.66,.98)]
@@ -56,6 +56,8 @@ func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step
 		profile = [Vector2(.91,-1.),Vector2(1.03,.06),Vector2(.97,.38),Vector2(.85,.73),Vector2(.57,.94)]
 	elif cliff and fault<.7:
 		profile = [Vector2(.95,-1.),Vector2(1.,.03),Vector2(.98,.4),Vector2(.74,.45),Vector2(.7,.8),Vector2(.52,.97)]
+	# The narrow secondary cut crosses only the windward part of a face.
+	var cut := rng.randf_range(.15,.3)
 	var split := rng.randf_range(-.14,.12)
 	var bevel := rng.randf_range(.78,1.12)
 	var rake := rng.randf_range(-.12,.12)
@@ -67,6 +69,9 @@ func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step
 			if cliff and row>=2 and row<profile.size()-2:
 				h += split+.06*sin(phase+2.7*d.x+d.z)
 			var r := band.x*rng.randf_range(.96,1.04)
+			if cliff and row>0 and row<profile.size()-1:
+				var fracture := maxf(0.,cos(phase+TAU*i/count+h*.89))
+				r *= 1.-cut*pow(fracture,12.)-.042*sin(h*15.+phase)
 			var v := d*r
 			if row>=profile.size()-2:
 				v *= bevel

@@ -19,7 +19,7 @@ if __name__ == "__main__":
     if not SOURCE.exists():
         run("git", "clone", "https://github.com/xirtus/Mapsynth.git", SOURCE)
     run("git", "-C", SOURCE, "checkout", "--detach", REV)
-    for preset in ("coast_sand_01", "grass_ground", "rock_face"):
+    for preset in ("coast_sand_01", "grass_ground", "rock_face", "bark_willow", "forest_leaves_03"):
         run("cargo", "run", "--manifest-path", SOURCE / "Cargo.toml",
             "--release", "--locked", "--bin", "mapsynth", "--",
             "preset", preset, "--size", "512", "--out", "build/bake")

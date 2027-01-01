@@ -10,16 +10,17 @@ func run() -> void:
 	player.set_process_unhandled_input(false)
 	for i in 1200:
 		await physics_frame
-		if player.is_on_floor() and scene.active.size()>=9:
+		if player.is_on_floor() and scene.active.size()>=2 and scene.jobs.is_empty() and scene.pending.is_empty():
 			break
 	print("Spawn ",player.position," floor=",player.is_on_floor()," islands=",scene.active.size())
-	var ok: bool = player.is_on_floor() and scene.active.size()>=9
+	var ok: bool = player.is_on_floor() and scene.active.size()>=2 and scene.jobs.is_empty() and scene.pending.is_empty()
 	if not ok:
 		quit(1)
 		return
 	var home := Vector2i.ZERO
 	var original: PackedFloat32Array = scene.active[home].get_child(0).get_child(0).shape.map_data
 	if DisplayServer.get_name()!="headless":
+		scene.banner.hide()
 		var cam := Camera3D.new()
 		root.add_child(cam)
 		cam.current = true
@@ -27,7 +28,7 @@ func run() -> void:
 		for pos in [Vector3(156,94,205),Vector3(-60,9,165),player.camera.global_position,Vector3(109,3.2,108),Vector3(109,3.2,108)]:
 			cam.position = pos
 			if index>=3:
-				player.ocean.wave_clock = 2.0 if index==3 else 3.9
+				player.ocean.wave_clock = 2.9 if index==3 else 7.6
 				cam.look_at(Vector3(99,0,116))
 			elif index==2:
 				cam.global_transform = player.camera.global_transform
@@ -67,7 +68,7 @@ func run() -> void:
 	print("Swimmer height relative to wave ",player.position.y-sea)
 	ok = ok and absf(player.position.y-sea+1.0)<0.45
 	player.set_flying(true)
-	for cell in [Vector2i(7,-5),home]:
+	for cell in [Vector2i(6,-6),home]:
 		player.position = Vector3(cell.x*scene.SPACING,125,cell.y*scene.SPACING)
 		for frame in 1200:
 			await physics_frame
@@ -90,6 +91,8 @@ func run() -> void:
 				ok = ok and data.heights[k]<-40
 	if DisplayServer.get_name()=="headless":
 		ok = await check_archipelago(scene) and ok
+		ok = await check_seeds(scene,player,original) and ok
+	ok = check_layout(scene) and ok
 	print("Combined checks passed ",ok)
 	quit(0 if ok else 1)
 
@@ -219,3 +222,62 @@ func check_collision(player: CharacterBody3D, land: Node3D) -> bool:
 					return true
 	printerr("No player landing on ",beach)
 	return false
+
+func check_seeds(scene: Node, player: CharacterBody3D, original: PackedFloat32Array) -> bool:
+	var initial: int = scene.world_seed
+	var key := InputEventKey.new()
+	key.keycode = KEY_F6
+	key.pressed = true
+	var seen := {}
+	for step in [1,1,1,1,1,1,-1,-1,-1,-1,-1,-1]:
+		key.keycode = KEY_N if seen.size()%2==1 else KEY_F6
+		key.shift_pressed = step<0
+		var expected: int = scene.world_seed+step
+		scene._unhandled_input(key)
+		for frame in 600:
+			await physics_frame
+			if scene.spawned and player.is_on_floor():
+				break
+		if not scene.spawned or scene.world_seed!=expected or player.is_flying() or not player.is_on_floor() or player.position.y<1.8:
+			printerr("Landing failure ",expected," at ",player.position)
+			return false
+		var current: PackedFloat32Array = scene.active[Vector2i.ZERO].get_child(0).get_child(0).shape.map_data
+		if seen.has(expected) and seen[expected]!=hash(current):
+			return false
+		seen[expected]=hash(current)
+		if expected==initial and current!=original:
+			return false
+	for number in [0,-1,922,initial]:
+		scene.start_seed(number)
+	for frame in 600:
+		await physics_frame
+		if scene.spawned and player.is_on_floor():
+			break
+	print("Dry N/F6 landings, reverse travel and rapid reload ",seen.size()," seeds")
+	return scene.spawned and scene.world_seed==initial and player.position.y>1.8 and player.is_on_floor()
+
+func check_layout(scene: Node) -> bool:
+	var total := 0
+	var groups := 0
+	var layout := preload("res://archipelago.gd")
+	for x in range(-8,9):
+		for z in range(-8,9):
+			var hub := Vector2i(x*3,z*3)
+			var islands := 0
+			for dx in range(-1,2):
+				for dz in range(-1,2):
+					var c := hub+Vector2i(dx,dz)
+					if layout.anchor(c)!=hub:
+						return false
+					if layout.occupied(c,scene.world_seed):
+						islands+=1
+						for extent in [-121.,121.]:
+							var delta: Vector3 = layout.center(c,Vector3(extent,0,extent))-Vector3(c.x,0,c.y)*scene.SPACING
+							if maxf(absf(delta.x),absf(delta.z))+192.>=scene.SPACING*.5:
+								return false
+			if islands<2 or islands>4:
+				return false
+			groups+=1
+			total+=islands
+	print("Archipelagos ",groups," islands ",total," empty cells ",groups*9-total)
+	return true

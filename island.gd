@@ -29,9 +29,8 @@ func generate(key: int, home: bool) -> void:
 	var angle := rng.randf_range(-PI,PI)
 	var bend := rng.randf_range(-1.12,1.12)
 	var width := rng.randf_range(42,84) if not home else 75.0
-	# The home island keeps a long sheltered beach. Other cells can form
-	# a low reef chain, a steep broken spine or a hooked headland.
-	style = 0 if home else rng.randi_range(0,5)
+	# An independent profile stream lets the landing island use every shape.
+	style = posmod(key-hash(Vector3i(0,1337,0)),6) if home else rng.randi_range(0,5)
 	match style:
 		1:
 			width *= 0.69
@@ -87,7 +86,33 @@ func generate(key: int, home: bool) -> void:
 			heights[z*N+x] = lerpf(maxf(-48,h),-56,edge)
 	smooth_slopes()
 	erode()
+	if home:
+		prepare_landing()
 	build_mesh(key)
+
+func prepare_landing() -> void:
+	# Prefer a natural terrace. Guarantee a walkable patch on low reef islands.
+	var best := -INF
+	var site := (N*N-1)>>1
+	for i in heights.size():
+		if heights[i]<.45 or i<5*N or i>=heights.size()-5*N:
+			continue
+		var x := i%N
+		var z := i/N
+		var slope := maxf(absf(heights[i+1]-heights[i-1]),absf(heights[i+N]-heights[i-N]))
+		var shore := minf(minf(heights[i-3],heights[i+3]),minf(heights[i-N*3],heights[i+N*3]))
+		var score := z*STEP-absf(x*STEP-192)*.32-absf(heights[i]-2.45)*6.-slope*5.
+		score -= maxf(0.,1.1-shore)*16.+maxf(0.,2.1-heights[i])*50.
+		if score>best:
+			site=i
+			best=score
+	var level := maxf(2.45,heights[site])
+	for z in range(-4,5):
+		for x in range(-4,5):
+			var i := site+z*N+x
+			var blend := smoothstep(1.42,4.2,Vector2(x,z).length())
+			heights[i] = lerpf(level,heights[i],blend)
+	spawn = Vector3((site%N)*STEP-192,level,(site/N)*STEP-192)
 
 func smooth_slopes() -> void:
 	var src := heights.duplicate()
@@ -148,6 +173,7 @@ func build_mesh(key: int) -> void:
 	var normals := PackedVector3Array()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = key ^ 93771
+	var choose_spawn := spawn==Vector3.ZERO
 	var best := -INF
 	var highest := Vector3.DOWN*100
 	var cover := FastNoiseLite.new()
@@ -175,7 +201,7 @@ func build_mesh(key: int) -> void:
 			highest = p
 		verts.append(p)
 		normals.append(n)
-		if p.y>1.95 and p.y<6 and n.y>0.92:
+		if choose_spawn and p.y>1.95 and p.y<6 and n.y>0.92:
 			var score := p.z - absf(p.x)*0.32 - absf(p.y-2.4)*3
 			if score>best:
 				best = score
@@ -211,7 +237,7 @@ func build_mesh(key: int) -> void:
 		if p.y>2.3 and p.y<28 and n.y>0.86 and rng.randf()<(0.16 if p.y<10 else 0.022):
 			var size := rng.randf_range(0.55,1.35)
 			trees.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),plant_root(i,p,roots)-Vector3.UP*0.33))
-	if best == -INF:
+	if choose_spawn and best == -INF:
 		spawn = highest
 	canopies = canopies.filter(func(t): return t.origin.distance_to(spawn)>9)
 	bushes = bushes.filter(func(t): return t.origin.distance_to(spawn)>8)
@@ -256,4 +282,4 @@ func clear_covered_roots() -> void:
 	trees = trees.filter(exposed)
 	canopies = canopies.filter(exposed)
 	bushes = bushes.filter(exposed)
-	tufts = tufts.filter(exposed)
+	tufts = tufts.filter(func(t): return t.origin.distance_to(spawn)>3 and exposed.call(t))
