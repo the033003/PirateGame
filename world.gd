@@ -1,0 +1,124 @@
+extends Node3D
+
+const Island := preload("res://island.gd")
+const SPACING := 660
+@export var world_seed := 1337
+var active := {}
+var jobs := {}
+var terrain := ShaderMaterial.new()
+var palm: ArrayMesh
+var rock := SphereMesh.new()
+var shrub := SphereMesh.new()
+var spawned := false
+var focus := Vector2i(99999,99999)
+var pending: Array[Vector2i] = []
+
+func _ready() -> void:
+	terrain.shader = preload("res://terrain.gdshader")
+	terrain.set_shader_parameter("grass",preload("res://textures/Grass001.jpg"))
+	terrain.set_shader_parameter("sand",preload("res://textures/Ground054.jpg"))
+	terrain.set_shader_parameter("rock",preload("res://textures/Rock030.jpg"))
+	for model in [rock,shrub]:
+		model.radius = 1
+		model.height = 2
+		model.radial_segments = 9
+		model.rings = 5
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://scatter.gdshader")
+		material.set_shader_parameter("foliage",model==shrub)
+		model.material = material
+	palm = preload("res://palm.gd").create()
+	$Player.ocean = $Ocean
+	$Player.set_physics_process(false)
+	$Player.set_input_enabled(false)
+	$Player.position = Vector3(0,40,150)
+	refresh(Vector2i.ZERO)
+
+func refresh(cell: Vector2i) -> void:
+	focus = cell
+	for c in active.keys():
+		if Vector2i(c).distance_squared_to(cell)>8:
+			active[c].queue_free()
+			active.erase(c)
+	pending.clear()
+	for x in range(-2,3):
+		for y in range(-2,3):
+			var c := cell + Vector2i(x,y)
+			if c.distance_squared_to(cell)<=5 and not active.has(c) and not jobs.has(c):
+				pending.append(c)
+	pending.sort_custom(func(a,b): return a.distance_squared_to(cell)<b.distance_squared_to(cell))
+
+func _process(_dt: float) -> void:
+	var pos: Vector3 = $Player.position
+	var cell := Vector2i((Vector2(pos.x,pos.z)/SPACING).round())
+	if cell != focus:
+		refresh(cell)
+	$Ocean.position = Vector3(pos.x,0,pos.z).snapped(Vector3.ONE*2)
+	for c in jobs.keys():
+		var id: int = jobs[c].id
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+			if Vector2i(c).distance_squared_to(focus)<=8:
+				install(c,jobs[c].data)
+			jobs.erase(c)
+			break
+	while jobs.size()<2 and not pending.is_empty():
+		var c: Vector2i = pending.pop_front()
+		var data := Island.new()
+		var key := hash(Vector3i(c.x,world_seed,c.y))
+		var id := WorkerThreadPool.add_task(data.generate.bind(key,c==Vector2i.ZERO))
+		jobs[c] = {"id":id,"data":data}
+
+func install(c: Vector2i, data: Island) -> void:
+	var land := MeshInstance3D.new()
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data.arrays,[],data.lods)
+	land.mesh = mesh
+	land.material_override = terrain
+	land.position = Vector3(c.x,0,c.y)*SPACING+data.offset
+	var body := StaticBody3D.new()
+	var col := CollisionShape3D.new()
+	var shape := HeightMapShape3D.new()
+	shape.map_width = Island.N
+	shape.map_depth = Island.N
+	shape.map_data = data.heights
+	col.shape = shape
+	body.scale = Vector3(Island.STEP,1,Island.STEP)
+	body.add_child(col)
+	land.add_child(body)
+	add_batch(land,palm,data.trees)
+	add_batch(land,rock,data.stones)
+	add_batch(land,shrub,data.bushes)
+	add_child(land)
+	active[c] = land
+	if c == Vector2i.ZERO and not spawned:
+		spawned = true
+		$Player.position = data.spawn+Vector3.UP*1.0
+		$Player.face_heading(atan2(data.spawn.x,data.spawn.z) + 0.68)
+		$Player.set_spawn_here()
+		$Player.set_physics_process(true)
+		$Player.set_input_enabled(true)
+
+func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> void:
+	if transforms.is_empty():
+		return
+	var grove := MultiMeshInstance3D.new()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = model
+	batch.instance_count = transforms.size()
+	for i in transforms.size():
+		batch.set_instance_transform(i,transforms[i])
+	grove.multimesh = batch
+	grove.visibility_range_end = 610
+	grove.visibility_range_end_margin = 70
+	grove.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	land.add_child(grove)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		$Player.set_input_enabled(Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED)
+
+func _exit_tree() -> void:
+	for job in jobs.values():
+		WorkerThreadPool.wait_for_task_completion(job.id)
