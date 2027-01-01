@@ -7,8 +7,10 @@ var active := {}
 var jobs := {}
 var terrain := ShaderMaterial.new()
 var palm: ArrayMesh
-var rock := SphereMesh.new()
-var shrub := SphereMesh.new()
+var rock: ArrayMesh
+var shrub: ArrayMesh
+var grass: ArrayMesh
+var canopy: ArrayMesh
 var spawned := false
 var focus := Vector2i(99999,99999)
 var pending: Array[Vector2i] = []
@@ -21,17 +23,15 @@ func _ready() -> void:
 	terrain.set_shader_parameter("grass_surface",preload("res://textures/grass_ground_surface.png"))
 	terrain.set_shader_parameter("sand_surface",preload("res://textures/coast_sand_01_surface.png"))
 	terrain.set_shader_parameter("rock_surface",preload("res://textures/rock_face_surface.png"))
-	for model in [rock,shrub]:
-		model.radius = 1
-		model.height = 2
-		model.radial_segments = 9
-		model.rings = 5
-		var material := ShaderMaterial.new()
-		material.shader = preload("res://scatter.gdshader")
-		material.set_shader_parameter("foliage",model==shrub)
-		material.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
-		model.material = material
-	palm = preload("res://palm.gd").create()
+	rock = preload("res://outcrop.gd").create()
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scatter.gdshader")
+	material.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
+	rock.surface_set_material(0,material)
+	palm = preload("res://palm.gd").new().create("palm")
+	shrub = preload("res://palm.gd").new().create("understory")
+	grass = preload("res://palm.gd").new().create("grass")
+	canopy = preload("res://palm.gd").new().create("canopy")
 	$Player.ocean = $Ocean
 	$Player.set_physics_process(false)
 	$Player.set_input_enabled(false)
@@ -94,6 +94,8 @@ func install(c: Vector2i, data: Island) -> void:
 	add_batch(land,palm,data.trees)
 	add_batch(land,rock,data.stones)
 	add_batch(land,shrub,data.bushes)
+	add_batch(land,canopy,data.canopies)
+	add_batch(land,grass,data.tufts)
 	add_child(land)
 	active[c] = land
 	if c==focus:
@@ -117,8 +119,12 @@ func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> voi
 	for i in transforms.size():
 		batch.set_instance_transform(i,transforms[i])
 	grove.multimesh = batch
-	grove.visibility_range_end = 610
+	grove.visibility_range_end = 360 if model==shrub else 690
 	grove.visibility_range_end_margin = 70
+	if model==grass:
+		grove.visibility_range_end = 300
+		grove.visibility_range_end_margin = 42
+		grove.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	grove.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	land.add_child(grove)
 

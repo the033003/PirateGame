@@ -8,6 +8,8 @@ var arrays := []
 var lods := {}
 var stones: Array[Transform3D] = []
 var bushes: Array[Transform3D] = []
+var canopies: Array[Transform3D] = []
+var tufts: Array[Transform3D] = []
 var trees: Array[Transform3D] = []
 var offset := Vector3.ZERO
 var style := 0
@@ -128,6 +130,18 @@ func indices(stride: int) -> PackedInt32Array:
 			result.append_array(PackedInt32Array([i,i+stride,k,k,i+stride,k+stride]))
 	return result
 
+# Offset roots from the grid and sample the corresponding terrain triangle.
+func plant_root(i: int, p: Vector3, stream: RandomNumberGenerator) -> Vector3:
+	var x := stream.randf_range(-.42,.42)
+	var z := stream.randf_range(-.42,.42)
+	var a := i + (-1 if x<0 else 0) + (-N if z<0 else 0)
+	var f := x-floorf(x)
+	var g := z-floorf(z)
+	var h := heights[a]*(1.-f-g)+heights[a+1]*f+heights[a+N]*g
+	if f+g>1.:
+		h = heights[a+N+1]*(f+g-1.)+heights[a+1]*(1.-g)+heights[a+N]*(1.-f)
+	return Vector3(p.x+x*STEP,h,p.z+z*STEP)
+
 func build_mesh(key: int) -> void:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -138,6 +152,12 @@ func build_mesh(key: int) -> void:
 	var cover := FastNoiseLite.new()
 	cover.seed = key ^ 663
 	cover.frequency = 0.055
+	var roots := RandomNumberGenerator.new()
+	roots.seed = key ^ 91883
+	var dune := RandomNumberGenerator.new()
+	dune.seed = key ^ 3229
+	var forest := RandomNumberGenerator.new()
+	forest.seed = key ^ 18003
 	var scatter := RandomNumberGenerator.new()
 	scatter.seed = key ^ 5432
 	for i in heights.size():
@@ -158,19 +178,29 @@ func build_mesh(key: int) -> void:
 				best = score
 				spawn = p
 		var patch := cover.get_noise_2d(p.x,p.z)
-		if p.y>-1.8 and p.y<32 and patch>0.02 and scatter.randf()<0.16:
+		if p.y>2.05 and p.y<10 and n.y>.83 and patch>-.15 and dune.randf()<.52:
+			var size := dune.randf_range(.56,1.55)
+			tufts.append(Transform3D(Basis(Vector3.UP,dune.randf()*TAU).scaled(Vector3.ONE*size),plant_root(i,p,roots)-Vector3.UP*.12))
+		if p.y>4.1 and n.y>.76 and patch>-.09 and forest.randf()<.19:
+			var scale := forest.randf_range(.55,1.29)
+			canopies.append(Transform3D(Basis(Vector3.UP,forest.randf()*TAU).scaled(Vector3.ONE*scale),plant_root(i,p,roots)-Vector3.UP*.65))
+		if p.y>-1.8 and p.y<55 and scatter.randf()<.23:
 			var turn := Basis(Vector3.UP,scatter.randf()*TAU)
-			if (n.y<0.74 or p.y<2.1) and patch>0.18:
-				var size := scatter.randf_range(.25,1.45) if p.y<2.1 else scatter.randf_range(1.25,3.3)
-				stones.append(Transform3D(turn.scaled(Vector3(1.34,1.18 if n.y<.74 else .67,1)*size),p))
-			elif p.y>3.1 and n.y>0.73:
-				var size := scatter.randf_range(0.6,2.5)
-				bushes.append(Transform3D(turn.scaled(Vector3(1.3,1,1)*size),p))
-		if p.y>2.3 and p.y<28 and n.y>0.86 and rng.randf()<(0.105 if p.y<11 else 0.045):
+			if (n.y<.68 and patch>-.14) or (p.y<2.1 and patch>.25):
+				var size := scatter.randf_range(.18,.88) if p.y<2.1 else scatter.randf_range(1.22,3.1)
+				if n.y<.68:
+					turn = Basis(Vector3.UP,atan2(n.x,n.z)+patch*.42)
+				var dims := Vector3(.92+patch*.38,1.32 if n.y<.68 else .63,.86+patch*.39)
+				stones.append(Transform3D(turn.scaled_local(dims*size),p-Vector3.UP*.16))
+			elif p.y>2.6 and n.y>0.73 and patch>-.23:
+				var size := scatter.randf_range(.43,1.22)
+				bushes.append(Transform3D(turn.scaled(Vector3(1.1,1,1)*size),plant_root(i,p,roots)-Vector3.UP*.18))
+		if p.y>2.3 and p.y<28 and n.y>0.86 and rng.randf()<(0.16 if p.y<10 else 0.022):
 			var size := rng.randf_range(0.55,1.35)
-			trees.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),p-Vector3.UP*0.33))
+			trees.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),plant_root(i,p,roots)-Vector3.UP*0.33))
 	if best == -INF:
 		spawn = highest
+	canopies = canopies.filter(func(t): return t.origin.distance_to(spawn)>9)
 	bushes = bushes.filter(func(t): return t.origin.distance_to(spawn)>8)
 	stones = stones.filter(func(t): return t.origin.distance_to(spawn)>6)
 	trees = trees.filter(func(t): return t.origin.distance_to(spawn)>6)

@@ -7,6 +7,7 @@ func run() -> void:
 	var scene := preload("res://main.tscn").instantiate()
 	root.add_child(scene)
 	var player = scene.get_node("Player")
+	player.set_process_unhandled_input(false)
 	for i in 1200:
 		await physics_frame
 		if player.is_on_floor() and scene.active.size()>=9:
@@ -45,6 +46,11 @@ func run() -> void:
 				await RenderingServer.frame_post_draw
 			print("Coastal view ",root.size," mean frame ms ",(Time.get_ticks_usec()-start)/120000.0)
 			print("Draw calls ",RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		cam.position = Vector3(-54,5.5,72)
+		cam.look_at(Vector3(-91,7,22))
+		for frame in 8:
+			await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("user://view5.png")
 	player.position = Vector3(300,0,300)
 	for frame in 180:
 		await physics_frame
@@ -90,7 +96,7 @@ func check_archipelago(scene: Node) -> bool:
 		for c in cells:
 			var data := preload("res://island.gd").new()
 			data.generate(hash(Vector3i(c.x,scene.world_seed,c.y)),false)
-			var signature := hash([data.heights,data.trees,data.stones,data.bushes,data.offset])
+			var signature := hash([data.heights,data.trees,data.stones,data.bushes,data.canopies,data.tufts,data.offset])
 			if attempt==0:
 				if signatures.values().has(signature):
 					return false

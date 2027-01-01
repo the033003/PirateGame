@@ -433,7 +433,7 @@ void fragment() {
 	color = mix(color, horizon, fresnel * 0.10 * fresnel_strength);
 
 	// Subtle glint on smooth facing micro-facets.
-	float glint = pow(clamp(dot(reflect(-V,N), (VIEW_MATRIX * vec4(0.305,0.76,0.574,0.)).xyz),0.,1.), 180.) * sun_glint_strength * (1.0 - foam_mask);
+	float glint = pow(clamp(dot(reflect(-V,N), (VIEW_MATRIX * vec4(0.69468,0.529919,0.48642,0.)).xyz),0.,1.), 180.) * sun_glint_strength * (1.0 - foam_mask);
 	color += vec3(1.0, 0.97, 0.92) * glint * 0.10;
 
 	// Shore break tint (shallow turbulent wash).
