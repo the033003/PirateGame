@@ -26,6 +26,8 @@ var clock_error := 0.
 var slots := {}
 var waiting := {}
 var panel: PanelContainer
+var inventory := preload("res://inventory.gd").new()
+var resume_input := false
 var address := LineEdit.new()
 var status := Label.new()
 var info := Label.new()
@@ -338,6 +340,8 @@ var host_address := "127.0.0.1"
 func make_menu() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	layer.add_child(inventory)
+	inventory.close_requested.connect(close_inventory)
 	layer.add_child(info)
 	info.position=Vector2(24,62)
 	info.add_theme_constant_override("outline_size",5)
@@ -387,11 +391,24 @@ func menu_action(title: String) -> void:
 		"Resume": show_menu(false)
 
 func show_menu(open: bool) -> void:
+	inventory.dismiss()
 	panel.visible=open
 	me.set_input_enabled(not open and world.spawned and role!=CONNECTING and (role!=CLIENT or admitted))
 
+func close_inventory() -> void:
+	inventory.dismiss()
+	me.set_input_enabled(resume_input)
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode==KEY_F2 or (event.keycode==KEY_ESCAPE and panel.visible):
+		if inventory.visible and event.keycode in [KEY_TAB,KEY_ESCAPE]:
+			close_inventory()
+			get_viewport().set_input_as_handled()
+		elif event.keycode==KEY_TAB and not panel.visible and world.spawned and role!=CONNECTING and (role!=CLIENT or admitted):
+			resume_input = me._input_enabled
+			me.set_input_enabled(false)
+			inventory.show()
+			get_viewport().set_input_as_handled()
+		elif event.keycode==KEY_F2 or (event.keycode==KEY_ESCAPE and panel.visible):
 			show_menu(not panel.visible)
 			get_viewport().set_input_as_handled()

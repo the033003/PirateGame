@@ -67,6 +67,7 @@ func _ready() -> void:
 	start_seed(world_seed)
 
 func start_seed(number: int) -> void:
+	crew.inventory.dismiss()
 	epoch+=1
 	world_seed=number
 	spawned=false
@@ -235,7 +236,7 @@ func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> voi
 	land.add_child(grove)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if crew.panel.visible or crew.role==crew.CONNECTING or (crew.role==crew.CLIENT and not crew.admitted):
+	if crew.inventory.visible or crew.panel.visible or crew.role==crew.CONNECTING or (crew.role==crew.CLIENT and not crew.admitted):
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_F6,KEY_N]:
 		crew.change_seed(world_seed+(-1 if event.shift_pressed else 1))

@@ -13,6 +13,8 @@ Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is au
 
 Press **N** or **F6** while playing to load the next seed. Hold Shift with either key to go back. The displayed seed can also be set on Main in the editor. This test control discards the current world and resets flight. The generator levels a small landing area and the player waits for a dry terrain hit before controls resume.
 
+Press **Tab** after landing to open the inventory. Hover over the bottle to read the note. Drag it to any slot, or release outside the grid to cancel. Tab or Escape closes the inventory. Each player has a local inventory for the current session.
+
 ## Playing together on a LAN
 
 Use the same game revision on each machine. The default is offline solo. After landing, press **F2**, choose **Host a crew**, then reopen F2 to see the host address. Up to three guests can open F2, enter that address and choose **Join by IP**. The default 127.0.0.1 is for two instances on the same machine. On a machine with multiple adapters, choose the address reachable by the crew. The host listens on UDP 28741.
@@ -55,6 +57,7 @@ Run from the repository root with Godot 4.8 on PATH. Substitute the local consol
 ```
 godot --headless --import
 godot --headless --script tools/test_movement.gd
+godot --headless --script tools/test_inventory.gd
 python tools/test_sessions.py
 godot --headless --script check.gd
 godot --resolution 1280x720 --script check.gd
