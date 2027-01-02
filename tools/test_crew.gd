@@ -35,6 +35,9 @@ func run() -> void:
 		crew.ocean.register_interaction_source({"pos":Vector2(42,73),"kind":2})
 		print("LISTENING")
 		await wait_until(func():return crew.remotes.size()==1,"guest spawned")
+		await wait_until(func():return crew.inventory.nearby!=0,"guest dropped a bundle")
+		crew.loot.request(crew.inventory.BUNDLE,1,crew.inventory.nearby)
+		await wait_until(func():return crew.inventory.items[1]==crew.inventory.BOTTLE,"host retrieved guest item")
 		var guest=crew.remotes.values()[0]
 		var pos: Vector3=guest.position
 		Input.action_press("move_right")
@@ -56,6 +59,8 @@ func run() -> void:
 			quit(1)
 			return
 		print("PASS late join ocean interactions")
+		crew.loot.request(0,crew.inventory.DROP,0)
+		await wait_until(func():return crew.inventory.items[0].is_empty() and crew.loot.bundles.is_empty(),"shared bundle transfer")
 		crew.change_seed(91)
 		if scene.world_seed!=1340 or me.flight_allowed or not me.camera.current:
 			quit(1)

@@ -4,7 +4,7 @@ extends Node
 const Player := preload("res://scenes/player/player.gd")
 const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
 const PORT := 28741
-const VERSION := 1
+const VERSION := 2
 const MAX_CREW := 4
 enum { SOLO, HOST, CONNECTING, CLIENT }
 
@@ -27,6 +27,7 @@ var slots := {}
 var waiting := {}
 var panel: PanelContainer
 var inventory := preload("res://inventory.gd").new()
+var loot := preload("res://loot.gd").new()
 var resume_input := false
 var address := LineEdit.new()
 var status := Label.new()
@@ -43,6 +44,8 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_offline.bind("Connection failed"))
 	multiplayer.server_disconnected.connect(_offline.bind("Host left"))
 	make_menu()
+	loot.name = "Loot"
+	add_child(loot)
 
 func host(port := PORT) -> Error:
 	if role!=SOLO or not world.spawned:
@@ -87,6 +90,9 @@ func join(ip: String, port := PORT) -> Error:
 func _offline(reason := "Solo") -> void:
 	if role==SOLO:
 		return
+	if role==CLIENT:
+		loot.reset()
+	loot.packs.clear()
 	role=SOLO
 	multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer=OfflineMultiplayerPeer.new()
@@ -128,6 +134,7 @@ func _connected(id: int) -> void:
 			return
 
 func _departed(id: int) -> void:
+	loot.packs.erase(id)
 	slots.erase(id)
 	waiting.erase(id)
 	remove_actor(id)
@@ -198,6 +205,7 @@ func spawn_guest(id: int) -> void:
 	queues[id]=[]
 	acknowledged[id]=0
 	welcome.rpc_id(id,round_id,pawn.motor_state(),ocean.wave_clock)
+	loot.welcome(id)
 
 @rpc("authority","call_remote","reliable")
 func welcome(generation: int, state: Array, clock: float) -> void:
@@ -340,6 +348,7 @@ var host_address := "127.0.0.1"
 func make_menu() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	layer.add_child(inventory.hud)
 	layer.add_child(inventory)
 	inventory.close_requested.connect(close_inventory)
 	layer.add_child(info)
@@ -399,15 +408,33 @@ func close_inventory() -> void:
 	inventory.dismiss()
 	me.set_input_enabled(resume_input)
 
+func open_inventory(key := 0) -> void:
+	resume_input = me._input_enabled
+	me.set_input_enabled(false)
+	if key and loot.bundles.has(key):
+		inventory.bundle_id = key
+		inventory.cargo = loot.bundles[key].item
+	inventory.show()
+	inventory.queue_redraw()
+
 func _input(event: InputEvent) -> void:
+	var ready_for_items: bool = not panel.visible and world.spawned and role!=CONNECTING and (role!=CLIENT or admitted)
+	if ready_for_items and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		inventory.select_slot(inventory.selected+(1 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1))
+		inventory.queue_redraw()
+		get_viewport().set_input_as_handled()
 	if event is InputEventKey and event.pressed and not event.echo:
-		if inventory.visible and event.keycode in [KEY_TAB,KEY_ESCAPE]:
+		if inventory.visible and event.keycode==KEY_ESCAPE:
+			inventory.back()
+			get_viewport().set_input_as_handled()
+		elif inventory.visible and event.keycode==KEY_TAB:
 			close_inventory()
 			get_viewport().set_input_as_handled()
-		elif event.keycode==KEY_TAB and not panel.visible and world.spawned and role!=CONNECTING and (role!=CLIENT or admitted):
-			resume_input = me._input_enabled
-			me.set_input_enabled(false)
-			inventory.show()
+		elif ready_for_items and event.keycode==KEY_TAB:
+			open_inventory()
+			get_viewport().set_input_as_handled()
+		elif ready_for_items and not inventory.visible and event.keycode==KEY_E and inventory.nearby:
+			open_inventory(inventory.nearby)
 			get_viewport().set_input_as_handled()
 		elif event.keycode==KEY_F2 or (event.keycode==KEY_ESCAPE and panel.visible):
 			show_menu(not panel.visible)

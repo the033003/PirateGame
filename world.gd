@@ -67,7 +67,7 @@ func _ready() -> void:
 	start_seed(world_seed)
 
 func start_seed(number: int) -> void:
-	crew.inventory.dismiss()
+	crew.loot.reset()
 	epoch+=1
 	world_seed=number
 	spawned=false
