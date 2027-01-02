@@ -25,6 +25,10 @@ var _input_enabled := false
 var _fly_mode := false
 var _spawn_transform: Transform3D
 var swimming := false
+var deck_in_reach := false
+var on_ship_deck := false
+var deck_height := 0.
+var climbing_from_water := false
 var grounded := false
 var grace := 0.
 var buffered := 0.
@@ -69,6 +73,9 @@ func set_flying(enabled: bool) -> void:
 	mode_changed.emit("fly" if _fly_mode else "walk")
 
 func reset_motor() -> void:
+	climbing_from_water = false
+	on_ship_deck = false
+	deck_in_reach = false
 	grace = 0.
 	buffered = 0.
 	swimming = false
@@ -125,7 +132,18 @@ func simulate(command: Vector4, dt: float, clock: float) -> void:
 
 	var water: float = ocean.get_wave_height(Vector2(position.x,position.z),clock) if ocean else -INF
 	# Separate enter and leave thresholds to avoid toggling at every ripple.
-	swimming = water-position.y > (.48 if swimming else .78)
+	swimming = not on_ship_deck and water-position.y > (.48 if swimming else .78)
+	if swimming and deck_in_reach and flags & JUMP and not climbing_from_water:
+		# Kick clear of the water beside a ship. The capsule still needs
+		# to clear the edge and move onto the deck under normal collision.
+		climbing_from_water = true
+		velocity.y = sqrt(2.*gravity*(maxf(0.,deck_height-position.y)+.72))+.2
+		grounded = false
+		grace = 0.
+	if climbing_from_water:
+		climbing_from_water = velocity.y>0. and not grounded
+		if climbing_from_water:
+			swimming = false
 	grace = .095 if grounded else maxf(0.,grace-dt)
 	buffered = .125 if flags & JUMP else maxf(0.,buffered-dt)
 	var speed := sprint_speed if running else walk_speed

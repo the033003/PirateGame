@@ -16,6 +16,7 @@ var canopy: ArrayMesh
 var spawned := false
 var focus := Vector2i(99999,99999)
 var crew := preload("res://crew.gd").new()
+var yard := preload("res://shipyard.gd").new()
 var landing := Vector3.ZERO
 var landing_yaw := 0.
 var extra_cells := {}
@@ -64,10 +65,12 @@ func _ready() -> void:
 	$Player.ocean = $Ocean
 	crew.name="Crew"
 	add_child(crew)
+	add_child(yard)
 	start_seed(world_seed)
 
 func start_seed(number: int) -> void:
 	crew.loot.reset()
+	yard.reset()
 	epoch+=1
 	world_seed=number
 	spawned=false
@@ -193,7 +196,7 @@ func land_player(body: StaticBody3D, target: Vector3, generation: int) -> void:
 		$Player.set_spawn_here()
 		spawned = true
 		crew.landed()
-		banner.text="Seed %d     N  Next     Shift + N  Previous" % world_seed
+		banner.text="Seed %d     N  Next     Shift + N  Previous     B  Build ship" % world_seed
 		if crew.role==crew.CLIENT:
 			banner.text="Crew world   /   Seed %d" % world_seed
 		banner_time=3.

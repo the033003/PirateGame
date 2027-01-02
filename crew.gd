@@ -302,6 +302,8 @@ func _physics_process(dt: float) -> void:
 	tick+=1
 	if not world.spawned or role==CONNECTING:
 		return
+	if role==SOLO and world.yard.steering:
+		return
 	var cmd := me.read_command()
 	if role==CLIENT:
 		if admitted:
@@ -350,6 +352,7 @@ func make_menu() -> void:
 	layer.add_child(inventory.hud)
 	layer.add_child(inventory)
 	inventory.close_requested.connect(close_inventory)
+	inventory.build_requested.connect(world.yard.menu_select)
 	layer.add_child(info)
 	info.position=Vector2(24,62)
 	info.add_theme_constant_override("outline_size",5)
@@ -408,6 +411,7 @@ func close_inventory() -> void:
 	me.set_input_enabled(resume_input)
 
 func open_inventory() -> void:
+	inventory.can_build = role==SOLO and not world.yard.steering
 	resume_input = me._input_enabled
 	me.set_input_enabled(false)
 	inventory.show()
@@ -415,7 +419,7 @@ func open_inventory() -> void:
 
 func _input(event: InputEvent) -> void:
 	var ready_for_items: bool = not panel.visible and world.spawned and role!=CONNECTING and (role!=CLIENT or admitted)
-	if ready_for_items and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+	if ready_for_items and not world.yard.building and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		inventory.select_slot(inventory.selected+(1 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1))
 		inventory.queue_redraw()
 		get_viewport().set_input_as_handled()
@@ -428,6 +432,8 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif ready_for_items and event.keycode==KEY_TAB:
 			open_inventory()
+			get_viewport().set_input_as_handled()
+		elif ready_for_items and not inventory.visible and event.keycode==KEY_E and world.yard.toggle_helm():
 			get_viewport().set_input_as_handled()
 		elif ready_for_items and not inventory.visible and event.keycode==KEY_E and inventory.nearby:
 			loot.take(inventory.nearby)
