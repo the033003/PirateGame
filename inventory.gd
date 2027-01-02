@@ -5,7 +5,14 @@ signal close_requested
 
 const Ship = preload("res://ship.gd")
 const BUILD := 3
-var plans := false
+const MAP := 1
+const PACK_TAB := 4
+var page := PACK_TAB
+var world: Node
+var chart := preload("res://chart.gd").new()
+var held := 0
+var just_picked := false
+signal portion(source: int,target: int,count: int)
 var can_build := true
 var illustrations := {}
 
@@ -32,8 +39,8 @@ const BOTTLE := {
 	"category":"Valuable", "use":"read", "info":"A corked glass bottle containing a rolled note."
 }
 const ACTIONS := ["Equip","Use","Drop","Info"]
-const TABS := ["CRAFT","MAP","QUESTS","BUILD"]
-const COLORS := [Color("ad382c"),Color("366c47"),Color("e7b63c"),Color("195560")]
+const TABS := ["CRAFT","MAP","QUESTS","BUILD","INVENTORY"]
+const COLORS := [Color("ad382c"),Color("366c47"),Color("e7b63c"),Color("195560"),Color("764127")]
 
 var items: Array[Dictionary] = []
 var hotbar: Array[Dictionary] = []
@@ -52,7 +59,7 @@ var title := SystemFont.new()
 var script_font := SystemFont.new()
 var rng := RandomNumberGenerator.new()
 var hud := Control.new()
-var extension := [0.,0.,0.,0.]
+var extension := [0.,0.,0.,0.,0.]
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -67,6 +74,8 @@ func _ready() -> void:
 	reset()
 
 func reset() -> void:
+	chart.reset()
+	page = PACK_TAB
 	items.clear()
 	hotbar.clear()
 	for i in PACK:
@@ -80,8 +89,8 @@ func reset() -> void:
 	dismiss()
 
 func dismiss() -> void:
-	plans = false
-	dragging = -1
+	chart.panning = false
+	cancel_hold()
 	hovered = -1
 	context = -1
 	message = ""
@@ -113,11 +122,7 @@ func show_text(label: String, text: String) -> void:
 	queue_redraw()
 
 func back() -> void:
-	if plans:
-		plans = false
-		hovered = -1
-		queue_redraw()
-	elif not message.is_empty() or context>=0:
+	if not message.is_empty() or context>=0:
 		message = ""
 		context = -1
 		queue_redraw()
@@ -149,7 +154,7 @@ func menu_row(i: int) -> Rect2:
 	return Rect2(menu_pos+Vector2(0,i*44),Vector2(164,44))
 
 func ribbon(i: int) -> Rect2:
-	return Rect2(origin()+Vector2(PAPER.x-8,135+i*90),Vector2(144+extension[i],60))
+	return Rect2(origin()+Vector2(PAPER.x-8,91+((i+1)%5)*98),Vector2(169+extension[i],60))
 
 func sort_box() -> Rect2:
 	return Rect2(origin()+Vector2(601,55),Vector2(104,43))
@@ -161,6 +166,10 @@ func notify_player(text: String) -> void:
 	hud.queue_redraw()
 
 func _process(dt: float) -> void:
+	if world and world.spawned:
+		chart.explore(world)
+		if visible and page==MAP and chart.refresh(dt):
+			queue_redraw()
 	if not notices.is_empty():
 		for notice in notices:
 			notice.time-=dt
@@ -170,7 +179,7 @@ func _process(dt: float) -> void:
 	if not visible:
 		return
 	for i in TABS.size():
-		var active := ribbon(i).has_point(pointer) and context<0 and message.is_empty()
+		var active := i==page or ribbon(i).has_point(pointer) and context<0 and message.is_empty()
 		var next := move_toward(extension[i],30. if active else 0.,dt*235.)
 		if next!=extension[i]:
 			extension[i] = next
@@ -198,21 +207,32 @@ func _gui_input(event: InputEvent) -> void:
 	var over_sort := sort_box().has_point(pointer)
 	var over_close := pointer.distance_to(origin()+Vector2(770,94))<23.
 	var left: bool = click and event.button_index==MOUSE_BUTTON_LEFT
-	if left and ribbon(BUILD).has_point(pointer) and dragging<0:
-		plans = not plans
-		hovered = -1
-		queue_redraw()
+	if left:
+		for index in [PACK_TAB,MAP,BUILD]:
+			if ribbon(index).has_point(pointer):
+				page = index
+				cancel_hold()
+				chart.panning = false
+				hovered = -1
+				queue_redraw()
+				return
+		if over_close:
+			close_requested.emit()
+			return
+	if page==MAP:
+		chart.input(event,origin())
+		mouse_default_cursor_shape = CURSOR_DRAG if chart.panning else CURSOR_ARROW
+		if chart.panning or click:
+			queue_redraw()
 		return
-	if plans:
+	if page==BUILD:
 		hovered = -1
 		for i in Ship.NAMES.size()+1:
 			if card_rect(i).has_point(pointer):
 				hovered = i
 		mouse_default_cursor_shape = CURSOR_POINTING_HAND if hovered>=0 or over_close else CURSOR_ARROW
 		queue_redraw()
-		if left and over_close:
-			close_requested.emit()
-		elif left and hovered>=0 and can_build:
+		if left and hovered>=0 and can_build:
 			var choice := hovered
 			accept_event()
 			close_requested.emit()
@@ -225,31 +245,79 @@ func _gui_input(event: InputEvent) -> void:
 			hovered = i
 			break
 	var occupied := hovered>=0 and not item_at(hovered).is_empty()
-	if click and event.button_index==MOUSE_BUTTON_RIGHT and occupied:
-		dragging = -1
-		context = hovered
-		menu_pos = pointer.min(size-Vector2(178,190))
+	if click and event.button_index==MOUSE_BUTTON_RIGHT:
+		if dragging>=0:
+			just_picked = false
+			place_held(true)
+		elif occupied and event.shift_pressed and item_at(hovered).get("count",1)>1:
+			dragging = hovered
+			held = int(item_at(hovered).count)>>1
+			just_picked = false
+		elif occupied:
+			context = hovered
+			menu_pos = pointer.min(size-Vector2(178,190))
 	elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if over_sort:
+				cancel_hold()
 				sort_requested.emit()
-				return
-			if over_close:
-				close_requested.emit()
-				return
-			if occupied:
+			elif dragging>=0:
+				place_held(false)
+			elif occupied:
 				dragging = hovered
-		elif dragging>=0:
-			if hovered>=0 and hovered!=dragging:
-				transfer.emit(dragging,hovered)
-			elif hovered<0 and outside_inventory(pointer):
-				transfer.emit(dragging,DROP)
-			dragging = -1
+				held = item_at(hovered).get("count",1)
+				just_picked = true
+		elif dragging>=0 and just_picked:
+			just_picked = false
+			if hovered!=dragging:
+				place_held(false)
 	mouse_default_cursor_shape = CURSOR_POINTING_HAND if over_sort or over_close or occupied else CURSOR_ARROW
 	if dragging>=0:
 		mouse_default_cursor_shape = CURSOR_DRAG
 	if previous!=hovered or over_sort!=was_over_sort or dragging>=0 or event is InputEventMouseButton:
 		queue_redraw()
+
+func cancel_hold() -> void:
+	dragging = -1
+	held = 0
+	just_picked = false
+
+# The source remains authoritative until a placement succeeds. Closing the
+# pack or changing tabs cannot lose the part still on the cursor.
+func place_held(single: bool) -> void:
+	var source := item_at(dragging)
+	if single and hovered==dragging and held>1:
+		held-=1
+		return
+	if source.is_empty() or hovered==dragging:
+		cancel_hold()
+		return
+	var amount := 1 if single else held
+	if hovered<0:
+		if not single and outside_inventory(pointer):
+			portion.emit(dragging,DROP,amount)
+		if not single:
+			cancel_hold()
+		return
+	var target := item_at(hovered)
+	if not target.is_empty() and (single or amount<source.get("count",1)):
+		if not source.get("stack",false) or target.name!=source.name:
+			return
+	portion.emit(dragging,hovered,amount)
+	held-=amount
+	if held<=0:
+		cancel_hold()
+
+func slot_item(i: int) -> Dictionary:
+	var item := item_at(i)
+	if dragging!=i:
+		return item
+	var remaining: int = item.get("count",1)-held
+	if remaining<=0:
+		return {}
+	var rest := item.duplicate()
+	rest.count = remaining
+	return rest
 
 func outside_inventory(point: Vector2) -> bool:
 	if Rect2(origin(),PAPER).grow(5).has_point(point):
@@ -261,7 +329,8 @@ func outside_inventory(point: Vector2) -> bool:
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
-		dragging = -1
+		cancel_hold()
+		chart.panning = false
 		hovered = -1
 		context = -1
 		queue_redraw()
@@ -329,7 +398,7 @@ func parchment(o: Vector2) -> void:
 	var x := o+Vector2(770,94)
 	for s in [-1,1]:
 		stroke(x-Vector2(12,12*s),x+Vector2(12,12*s),RED,5)
-	draw_string(title,o+Vector2(0,93),"SHIPWRIGHT" if plans else "INVENTORY",HORIZONTAL_ALIGNMENT_CENTER,840,45,INK)
+	draw_string(title,o+Vector2(0,93),"SHIPWRIGHT" if page==BUILD else TABS[page],HORIZONTAL_ALIGNMENT_CENTER,840,45,INK)
 
 func bottle(center: Vector2, canvas: Control, scale_factor := 1.) -> void:
 	canvas.draw_set_transform(center,-.56,Vector2.ONE*scale_factor)
@@ -385,8 +454,9 @@ func draw_hotbar() -> void:
 		canvas.draw_rect(box,Color("f9dfa7") if selected==i or hovered==PACK+i else Color("372519ed"))
 		canvas.draw_rect(box,Color("ffdd73") if selected==i else Color("c49d65"),false,3)
 		canvas.draw_rect(box.grow(-6),Color("966838"),false,1)
-		if not hotbar[i].is_empty() and dragging!=PACK+i:
-			icon(hotbar[i],box.get_center(),canvas,.76)
+		var shown := slot_item(PACK+i)
+		if not shown.is_empty():
+			icon(shown,box.get_center(),canvas,.76)
 		canvas.draw_string(title,box.position+Vector2(8,20),str(i+1),HORIZONTAL_ALIGNMENT_LEFT,-1,16,INK if selected==i or hovered==PACK+i else Color("ffe4aa"))
 	if not visible:
 		for i in notices.size():
@@ -413,9 +483,12 @@ func _draw() -> void:
 		draw_polyline(outline,INK,2,true)
 		for y in [6,54]:
 			draw_dashed_line(a+Vector2(5,y),Vector2(b.x-10,a.y+y),Color("fff4c599"),1.5,5)
-		draw_string(title,a+Vector2(0,38),"PACK" if plans and i==BUILD else TABS[i],HORIZONTAL_ALIGNMENT_CENTER,r.size.x-10,22,INK if i==2 else Color("fff0cb"))
+		draw_string(title,a+Vector2(0,38),TABS[i],HORIZONTAL_ALIGNMENT_CENTER,r.size.x-10,19 if i==PACK_TAB else 22,INK if i==2 else Color("fff0cb"))
 	parchment(o)
-	if plans:
+	if page==MAP:
+		chart.draw(self,o,world)
+		return
+	if page==BUILD:
 		draw_plans(o)
 		return
 	var button := sort_box()
@@ -427,17 +500,22 @@ func _draw() -> void:
 		draw_rect(box,Color("fff3b8ce") if i==hovered else Color("68350813"))
 		frame(box,RED if i==hovered else INK,3.5 if i==hovered else 2.4)
 		frame(box.grow(-4),Color("55351966"),1)
-		if i!=dragging and not item_at(i).is_empty():
-			icon(item_at(i),box.get_center(),self)
+		var shown := slot_item(i)
+		if not shown.is_empty():
+			icon(shown,box.get_center(),self)
 	draw_hotbar()
 	var item := item_at(hovered) if hovered>=0 and dragging<0 else {}
-	if item.is_empty():
-		draw_string(script_font,o+Vector2(0,602),"Drag outside to drop   ·   Right-click for actions   ·   Tab to close",HORIZONTAL_ALIGNMENT_CENTER,840,24,INK)
+	if dragging>=0:
+		draw_string(script_font,o+Vector2(0,602),"Click to place   ·   Right-click to place one   ·   Drop outside",HORIZONTAL_ALIGNMENT_CENTER,840,24,INK)
+	elif item.is_empty():
+		draw_string(script_font,o+Vector2(0,602),"Click or drag to move   ·   Shift + right-click to halve",HORIZONTAL_ALIGNMENT_CENTER,840,24,INK)
 	else:
 		draw_string(title,o+Vector2(0,584),item.name+"   ·   "+item.category,HORIZONTAL_ALIGNMENT_CENTER,840,23,RED)
 		draw_string(script_font,o+Vector2(0,614),item.description,HORIZONTAL_ALIGNMENT_CENTER,840,26,INK)
 	if dragging>=0 and not item_at(dragging).is_empty():
-		icon(item_at(dragging),pointer,self)
+		var carried := item_at(dragging).duplicate()
+		carried.count = held
+		icon(carried,pointer,self)
 	if context>=0:
 		for i in ACTIONS.size():
 			var row := menu_row(i)
@@ -459,7 +537,23 @@ func card_rect(i: int) -> Rect2:
 		return Rect2(pos+Vector2(0,384),Vector2(704,48))
 	return Rect2(pos+Vector2(i%4*179,floori(i/4.)*192),Vector2(167,178))
 
+func materials() -> Dictionary:
+	var totals := {"Rock":0,"Stick":0}
+	for item in items+hotbar:
+		if item.get("category")=="Crafting":
+			totals[item.name] = totals.get(item.name,0)+item.get("count",1)
+	return totals
+
 func draw_plans(o: Vector2):
+	var counts := materials()
+	var strip := Rect2(o+Vector2(70,571),Vector2(700,44))
+	draw_rect(strip,Color("6f42191c"))
+	draw_string(title,strip.position+Vector2(15,29),"MATERIALS",HORIZONTAL_ALIGNMENT_LEFT,-1,19,INK)
+	var offset_x := 190.
+	for name in counts:
+		icon(ROCK if name=="Rock" else STICK,strip.position+Vector2(offset_x,22),self,.46)
+		draw_string(title,strip.position+Vector2(offset_x+26,29),"%s  ×  %d"%[name,counts[name]],HORIZONTAL_ALIGNMENT_LEFT,-1,21,INK)
+		offset_x+=210.
 	for i in Ship.NAMES.size():
 		var box := card_rect(i)
 		var lit := hovered==i
@@ -483,7 +577,8 @@ func draw_plans(o: Vector2):
 	var help := "Choose a plan to equip the mallet"
 	if hovered>=0:
 		help = ["Start on dry sand or extend a deck edge","Seal an exposed edge","Support a deck above","Connect two decks","Guard an open edge","Catch wind to drive the ship","Steer and adjust sails","Add weight to the ship","Aim at a piece and click to remove it"][hovered]
-	draw_string(title,o+Vector2(0,602),help if can_build else "Shipbuilding is available in solo play",HORIZONTAL_ALIGNMENT_CENTER,840,20,INK)
+	draw_rect(Rect2(o+Vector2(70,665),Vector2(700,42)),INK)
+	draw_string(title,o+Vector2(0,693),help if can_build else "Shipbuilding is available in solo play",HORIZONTAL_ALIGNMENT_CENTER,840,20,Color("ffecbf"))
 
 # Project the visible faces of each timber onto the card once.
 func illustration(kind: int) -> Array:

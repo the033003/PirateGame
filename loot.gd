@@ -17,6 +17,7 @@ func _ready() -> void:
 	crew = get_parent()
 	bag = crew.inventory
 	bag.transfer.connect(request)
+	bag.portion.connect(move_portion)
 	bag.sort_requested.connect(sort_pack)
 
 func reset() -> void:
@@ -78,19 +79,22 @@ func take(key: String) -> void:
 func sort_pack() -> void:
 	command(Bag.SORT,0,"")
 
-func command(source: int,target: int,key: String) -> void:
+func move_portion(source: int,target: int,count: int) -> void:
+	command(source,target,"",count)
+
+func command(source: int,target: int,key: String,amount := 0) -> void:
 	if crew.role==crew.CLIENT:
-		move_item.rpc_id(1,crew.round_id,source,target,key)
+		move_item.rpc_id(1,crew.round_id,source,target,key,amount)
 	else:
-		move_for(1,source,target,key)
+		move_for(1,source,target,key,amount)
 
 @rpc("any_peer","call_remote","reliable")
-func move_item(generation: int, source: int, target: int, key: String) -> void:
+func move_item(generation: int, source: int, target: int, key: String, amount: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if crew.role==crew.HOST and generation==crew.round_id and packs.has(id):
-		move_for(id,source,target,key)
+		move_for(id,source,target,key,amount)
 
-func move_for(id: int, source: int, target: int, key: String) -> void:
+func move_for(id: int, source: int, target: int, key: String, amount := 0) -> void:
 	var pawn: Node3D = crew.me if id==1 else crew.remotes[id]
 	var pack: Array = bag.items+bag.hotbar if id==1 else packs[id]
 	var gain := {}
@@ -109,29 +113,49 @@ func move_for(id: int, source: int, target: int, key: String) -> void:
 		publish(key,{},Vector3.ZERO,Vector3.ZERO)
 	elif source<0 or source>=Bag.TOTAL or target<Bag.DROP or target>=Bag.TOTAL or source==target or pack[source].is_empty():
 		return
-	elif target==Bag.DROP:
-		var location := landing(pawn)
-		if not location.is_finite():
-			if id==1:
-				no_ground()
-			else:
-				no_ground.rpc_id(id)
-			return
-		serial+=1
-		publish("drop:%d"%serial,pack[source],location,pawn.position+Vector3.UP*1.25)
-		pack[source] = {}
 	else:
 		var item: Dictionary = pack[source]
-		if matches_stack(item,pack[target]):
+		var available: int = item.get("count",1)
+		if amount<0 or amount>available:
+			return
+		var partial := amount>0 and amount<available
+		var remainder := {}
+		if partial:
+			if not item.get("stack",false):
+				return
+			remainder = counted(item,available-amount)
+			item = counted(item,amount)
+		if target==Bag.DROP:
+			var location := landing(pawn)
+			if not location.is_finite():
+				if id==1:
+					no_ground()
+				else:
+					no_ground.rpc_id(id)
+				return
+			serial+=1
+			publish("drop:%d"%serial,item,location,pawn.position+Vector3.UP*1.25)
+		elif matches_stack(item,pack[target]):
 			pack[target] = combine(item,pack[target])
-			pack[source] = {}
-		else:
-			pack[source] = pack[target]
+		elif pack[target].is_empty() or not partial:
+			if not partial:
+				remainder = pack[target]
 			pack[target] = item
+		else:
+			return
+		pack[source] = remainder
 	if id==1:
 		update_pack(crew.round_id,pack,gain)
 	else:
 		update_pack.rpc_id(id,crew.round_id,pack,gain)
+
+func counted(item: Dictionary,count: int) -> Dictionary:
+	var result := item.duplicate()
+	if count==1:
+		result.erase("count")
+	else:
+		result.count = count
+	return result
 
 func matches_stack(a: Dictionary,b: Dictionary) -> bool:
 	return a.get("stack",false) and a.name==b.get("name","")

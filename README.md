@@ -25,7 +25,11 @@ This prototype keeps one temporary vessel. Changing seed or entering multiplayer
 
 Press **N** or **F6** while playing to load the next seed. Hold Shift with either key to go back. The displayed seed can also be set on Main in the editor. This test control discards the current world and resets flight. The generator levels a small landing area and the player waits for a dry terrain hit before controls resume.
 
-Press **Tab** after landing to open the inventory. Scroll the mouse wheel to select a glowing hotbar slot. Drag items between the pack and hotbar. Releasing outside both throws the whole stack onto the ground. Releasing between slots cancels the drag. Right-click an item to equip it in the selected slot, use it, drop it or inspect its details. Using the bottle opens the note. The Craft, Map and Quests ribbons are hover previews only.
+Press **Tab** after landing to open the last page you viewed. **Inventory** returns to the pack. **Build** shows the materials in both the pack and hotbar. Craft and Quests remain hover previews.
+
+Click an item to carry it, then click a slot to place it. Dragging still works. **Shift + right-click** picks up half a stack, leaving the extra item behind when the count is odd. While carrying items, right-click an empty or matching slot to place one at a time. Placing outside the pack and hotbar throws the carried amount onto the ground. Closing the pack or changing pages returns unplaced items to the source. With an empty cursor, right-click an item for Equip, Use, Drop and Info. Using the bottle opens the note.
+
+**Map** charts nearby islands and water as you explore. Each player has a separate chart for the current world. Drag to pan, scroll to zoom, and double-click to center on your position. Right-click to set or move a waypoint and right-click its cross to clear it. In solo play, the ship symbol tracks a placed wheel. The mouse wheel selects hotbar slots outside the map and building mode.
 
 Press **E** to collect the nearest loose rock, stick or dropped item. Pickup notices show quantities at the upper right. **Sort** combines matching material stacks and puts quest items and valuables first, followed by usable items, then crafting materials and other non-usables. It leaves hotbar assignments alone. Tab closes the inventory and Escape backs out of the current menu. The host manages pickups for the crew. Each new world starts with a fresh inventory and one valuable bottle per player.
 

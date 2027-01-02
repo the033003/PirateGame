@@ -4,7 +4,7 @@ extends Node
 const Player := preload("res://scenes/player/player.gd")
 const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
 const PORT := 28741
-const VERSION := 3
+const VERSION := 4
 const MAX_CREW := 4
 enum { SOLO, HOST, CONNECTING, CLIENT }
 
@@ -349,6 +349,7 @@ var host_address := "127.0.0.1"
 func make_menu() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	inventory.world = world
 	layer.add_child(inventory.hud)
 	layer.add_child(inventory)
 	inventory.close_requested.connect(close_inventory)
@@ -419,8 +420,12 @@ func open_inventory() -> void:
 
 func _input(event: InputEvent) -> void:
 	var ready_for_items: bool = not panel.visible and world.spawned and role!=CONNECTING and (role!=CLIENT or admitted)
-	if ready_for_items and not world.yard.building and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-		inventory.select_slot(inventory.selected+(1 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1))
+	if ready_for_items and (inventory.visible or not world.yard.building) and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		var step := 1 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1
+		if inventory.visible and inventory.page==inventory.MAP:
+			inventory.chart.zoom(step)
+		else:
+			inventory.select_slot(inventory.selected+step)
 		inventory.queue_redraw()
 		get_viewport().set_input_as_handled()
 	if event is InputEventKey and event.pressed and not event.echo:

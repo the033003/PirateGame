@@ -11,18 +11,29 @@ func key(code: Key) -> void:
 	event.pressed = false
 	root.push_input(event,true)
 
-func mouse(at: Vector2,action := -1,button := MOUSE_BUTTON_LEFT) -> void:
+func mouse(at: Vector2,action := -1,button := MOUSE_BUTTON_LEFT,shift := false) -> void:
 	var event: InputEventMouse
 	if action<0:
 		event = InputEventMouseMotion.new()
 	else:
 		var click := InputEventMouseButton.new()
 		click.button_index = button
+		click.shift_pressed = shift
 		click.pressed = action==1
 		event = click
 	event.position = at
 	event.global_position = at
 	root.push_input(event,true)
+
+func tap(at: Vector2,button := MOUSE_BUTTON_LEFT,shift := false) -> void:
+	mouse(at,1,button,shift)
+	mouse(at,0,button,shift)
+
+func preview(filename: String) -> void:
+	if DisplayServer.get_name()!="headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://.godot/"+filename+".png")
+		await process_frame
 
 func choose(bag,index: int,action: int) -> void:
 	var point: Vector2 = bag.slot(index).get_center()
@@ -144,6 +155,67 @@ func run() -> void:
 	ok = ok and bag.items[1].get("count")==2 and bag.notices[0].text=="+2 Rock"
 	print("Drag out and retrieve stack ",ok)
 	key(KEY_TAB)
+	tap(bag.slot(0).get_center())
+	ok = ok and bag.dragging==0
+	tap(bag.slot(6).get_center())
+	ok = ok and bag.items[0].is_empty() and bag.items[6]==bag.BOTTLE
+	var rock: Vector2 = bag.slot(1).get_center()
+	var bar: Vector2 = bag.slot(bag.PACK).get_center()
+	bag.items[1] = loot.counted(bag.ROCK,7)
+	tap(rock,MOUSE_BUTTON_RIGHT,true)
+	ok = ok and bag.held==3 and bag.slot_item(1).count==4
+	tap(bar,MOUSE_BUTTON_RIGHT)
+	tap(bar,MOUSE_BUTTON_RIGHT)
+	ok = ok and bag.held==1 and bag.hotbar[0].count==2
+	tap(bar)
+	ok = ok and bag.items[1].count==4 and bag.hotbar[0].count==3
+	tap(rock)
+	tap(bag.slot(2).get_center(),MOUSE_BUTTON_RIGHT)
+	ok = ok and bag.held==4 and bag.items[2].name=="Stick"
+	tap(rock,MOUSE_BUTTON_RIGHT)
+	ok = ok and bag.held==3 and bag.slot_item(1).get("count")==1
+	tap(rock)
+	print("Click to carry, split and distribute ",ok)
+	tap(bag.ribbon(bag.BUILD).get_center())
+	ok = ok and bag.page==bag.BUILD and bag.materials()=={"Rock":7,"Stick":2}
+	await preview("materials")
+	key(KEY_TAB)
+	key(KEY_TAB)
+	ok = ok and bag.visible and bag.page==bag.BUILD
+	tap(bag.ribbon(bag.MAP).get_center())
+	var chart = bag.chart
+	var mark: Vector2 = chart.bounds(bag.origin()).get_center()+Vector2(83,71)
+	tap(mark,MOUSE_BUTTON_RIGHT)
+	ok = ok and chart.waypoint.is_finite() and not chart.tiles.is_empty()
+	await preview("chart")
+	key(KEY_TAB)
+	key(KEY_TAB)
+	ok = ok and bag.visible and bag.page==bag.MAP
+	tap(mark,MOUSE_BUTTON_RIGHT)
+	ok = ok and not chart.waypoint.is_finite()
+	var zoom_before: int = chart.level
+	var hotbar_before: int = bag.selected
+	tap(mark,MOUSE_BUTTON_WHEEL_UP)
+	ok = ok and chart.level==zoom_before+1 and bag.selected==hotbar_before
+	mouse(mark,1)
+	var pan := InputEventMouseMotion.new()
+	pan.position = mark+Vector2(40,0)
+	pan.relative = Vector2(40,0)
+	root.push_input(pan,true)
+	mouse(pan.position,0)
+	ok = ok and chart.pan.x<0 and not chart.panning
+	var before: int = chart.visited.size()
+	var old_pos: Vector3 = world.crew.me.position
+	world.crew.me.position+=Vector3(120,0,0)
+	chart.explore(world)
+	world.crew.me.position = old_pos
+	chart.explore(world)
+	ok = ok and chart.visited.size()>before
+	tap(bag.ribbon(bag.PACK_TAB).get_center())
+	ok = ok and bag.page==bag.PACK_TAB
+	chart.reset()
+	ok = ok and chart.tiles.is_empty() and chart.visited.is_empty() and not chart.waypoint.is_finite()
+	print("Materials, remembered page, waypoint and exploration ",ok)
 	for tab in 3:
 		for i in 5:
 			mouse(bag.ribbon(tab).get_center())

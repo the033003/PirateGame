@@ -111,7 +111,10 @@ func run():
 		for x in range(-2,3):
 			boat.install(Vector3i(x,1,z),Ship.FLOOR,0)
 	boat.install(Vector3i(0,1,-3),Ship.MAST,0)
+	var chart = scene.crew.inventory.chart
+	check(chart.helms(boat).is_empty(),"No marker without a helm")
 	boat.install(Vector3i(0,0,4),Ship.WHEEL,0)
+	check(chart.helms(boat).size()==1,"Installed helm on map")
 	check(boat.sealed and boat.sails==1,"Two decks and closed perimeter")
 	pawn.face_heading(0)
 	pawn.teleport_to(boat.to_global(Vector3(0,.1,2)))
@@ -130,4 +133,6 @@ func run():
 	for i in 150: await physics_frame
 	print("Ship ",boat.position," ",boat.linear_velocity," rider ",boat.to_local(pawn.position))
 	check(boat.linear_velocity.z<-.1 and boat.basis.y.y>.9 and pawn.grounded,"Sailing")
+	var helm: Vector3 = boat.to_global(Ship.point(Vector3i(0,0,4)))
+	check(chart.helms(boat)[0].is_equal_approx(Vector2(helm.x,helm.z)),"Marker follows moving helm")
 	quit(0 if ok else 1)
