@@ -30,6 +30,8 @@ var on_ship_deck := false
 var deck_height := 0.
 var climbing_from_water := false
 var grounded := false
+# Horizontal air control is relative to the velocity at takeoff.
+var launch_motion := Vector2.ZERO
 var grace := 0.
 var buffered := 0.
 var pitch := 0.
@@ -73,6 +75,7 @@ func set_flying(enabled: bool) -> void:
 	mode_changed.emit("fly" if _fly_mode else "walk")
 
 func reset_motor() -> void:
+	launch_motion = Vector2.ZERO
 	climbing_from_water = false
 	on_ship_deck = false
 	deck_in_reach = false
@@ -169,13 +172,27 @@ func simulate(command: Vector4, dt: float, clock: float) -> void:
 			velocity.y = jump_velocity
 			grace = 0.
 			buffered = 0.
-	horizontal = horizontal.move_toward(wish*speed,rate*dt)
+	var was_grounded := grounded
+	var deck_velocity := get_platform_velocity() if grounded else Vector3.ZERO
+	if swimming:
+		launch_motion = Vector2.ZERO
+	horizontal = horizontal.move_toward(wish*speed+launch_motion,rate*dt)
 	velocity.x = horizontal.x
 	velocity.z = horizontal.y
 	if grounded and velocity.y==0. and not horizontal.is_zero_approx():
 		try_step(Vector3(horizontal.x,0,horizontal.y)*dt)
 	move_and_slide()
 	grounded = is_on_floor() and not swimming
+	if was_grounded and not grounded and not swimming:
+		# move_and_slide already adds the platform velocity, including the
+		# angular contribution at the contact point. Keep that inertia.
+		launch_motion = Vector2(deck_velocity.x,deck_velocity.z)
+	elif grounded and not was_grounded:
+		# Return to deck-relative velocity before Godot carries us next tick.
+		var landing_motion := get_platform_velocity()
+		velocity.x -= landing_motion.x
+		velocity.z -= landing_motion.z
+		launch_motion = Vector2.ZERO
 	if position.y < -80.:
 		reset_to_spawn()
 

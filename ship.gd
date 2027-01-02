@@ -1,15 +1,22 @@
 extends RigidBody3D
 
-enum { FLOOR, HULL, POST, STAIRS, RAIL, MAST, WHEEL, LOAD }
-const NAMES := ["Deck","Hull","Post","Stairs","Rail","Mast","Wheel","Cargo"]
-const STEP := Vector3(2.6,2.4,2.6)
+enum { FLOOR, HULL, POST, STAIRS, RAIL, MAST, WHEEL, LOAD, NET }
+const NAMES := ["Deck","Hull","Post","Stairs","Rail","Mast","Wheel","Cargo","Climbing net"]
+const Hull = preload("res://hull.gd")
+const STEP := Vector3(Hull.PITCH,Hull.DECK_HEIGHT,Hull.PITCH)
+const POST_HEIGHT := Hull.DECK_HEIGHT-.4
+const RUN := Hull.DECK_HEIGHT+.26
+const SETTLE_DROP := .18
+var settling := false
+var drop_speed := 0.
+var resting_y := 0.
 const DIR := [Vector3i.FORWARD,Vector3i.LEFT,Vector3i.BACK,Vector3i.RIGHT]
 const WOOD := Color("9e542c")
 const LIGHT := Color("c5854a")
 const DARK := Color("53291b")
 const GOLD := Color("e2ab48")
 const BLUE := Color("185164")
-const MASS := [480,185,70,165,65,410,100,1500]
+const MASS := [480,185,70,165,65,410,100,1500,25]
 
 # Pieces are appended in support order. Undo therefore never orphans a child.
 var pieces := []
@@ -40,6 +47,136 @@ func trim_canvas(panel: MeshInstance3D):
 
 var rudder := 0.0
 var sealed := false
+var form: Hull
+var stays: MeshInstance3D
+var last_masts := []
+var shell: MeshInstance3D
+var skin_shapes := []
+var hull_depth := .4
+var revision := 0
+
+var layers := {}
+var forms := {}
+var geometry_dirty := false
+var nets := {}
+
+func outline(level := 0) -> Hull:
+	if not forms.has(level):
+		forms[level] = Hull.new(decks,level,layers.has(level+1))
+	return forms[level]
+
+func clearance_at(at: Vector3,loft: Hull) -> float:
+	var safe := -INF
+	for point_on_skin in loft.ground_points:
+		var offset: Vector3 = basis*point_on_skin
+		var p := at+offset
+		safe = maxf(safe,ocean.bed_height(Vector2(p.x,p.z))-offset.y)
+	return safe+.14
+
+func ground_height(at: Vector3,loft: Hull) -> float:
+	return maxf(clearance_at(at,loft),loft.depth*.65)
+
+func lift_for_hull():
+	var safe := ground_height(position,form) if freeze else clearance_at(position,form)
+	if not freeze and safe<=position.y:
+		return
+	resting_y = safe
+	settling = freeze
+	drop_speed = 0.
+	var pose := global_transform
+	pose.origin.y = safe+SETTLE_DROP
+	global_transform = pose
+	# A frozen kinematic body otherwise queues a sweep from its old pose.
+	PhysicsServer3D.body_set_state(get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM,pose)
+	reset_physics_interpolation()
+
+func add_solid(points: Array,level: int,owner_node: Node):
+	var shape := CollisionShape3D.new()
+	var solid := ConvexPolygonShape3D.new()
+	solid.points = PackedVector3Array(points)
+	solid.margin = .005
+	shape.shape = solid
+	shape.position.y = level*STEP.y
+	shape.set_meta("level",level)
+	if owner_node:
+		shape.set_meta("panel",owner_node)
+	add_child(shape)
+	skin_shapes.append(shape)
+
+func rebuild_shell():
+	var previous := hull_depth
+	if shell:
+		clear_waterline()
+		remove_child(shell)
+		shell.queue_free()
+		shell = null
+		stays = null
+		last_masts = []
+	for node in skin_shapes:
+		remove_child(node)
+		node.queue_free()
+	skin_shapes.clear()
+	form = null
+	hull_depth = .4
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shell = MeshInstance3D.new()
+	add_child(shell)
+	for level in layers:
+		var loft := outline(level)
+		var skin := MeshInstance3D.new()
+		skin.mesh = loft.mesh
+		skin.position.y = STEP.y*level
+		skin.material_override = mat
+		shell.add_child(skin)
+		for points in loft.shapes:
+			add_solid(points,level,null)
+		if level==0:
+			form = loft
+			hull_depth = loft.depth
+			stays = MeshInstance3D.new()
+			stays.material_override = mat
+			shell.add_child(stays)
+			if ocean and ocean.has_method("_get_shader_material"):
+				var water: ShaderMaterial = ocean._get_shader_material()
+				water.set_shader_parameter("hull_widths",loft.waterline)
+				water.set_shader_parameter("hull_limits",Vector2(loft.sections.front().z,loft.sections.back().z))
+	for part in pieces:
+		if part.kind!=HULL:
+			continue
+		var level: int = part.cell.y
+		var id := key(part.cell,part.side)
+		var curved := layers.has(level) and outline(level).panels.has(id)
+		var visual: MeshInstance3D = part.nodes[0]
+		part.nodes[1].disabled = curved
+		if curved:
+			var loft := outline(level)
+			visual.mesh = loft.panels[id]
+			visual.material_override = mat
+			visual.transform = Transform3D(Basis.IDENTITY,Vector3.UP*level*STEP.y)
+			for points in loft.panel_shapes[id]:
+				add_solid(points,level,part.nodes[1])
+	if form and previous!=hull_depth and ocean and ocean.has_method("bed_height"):
+		lift_for_hull()
+	elif not form:
+		settling = false
+	geometry_dirty = false
+
+func fit_layer(level: int,paid: Dictionary):
+	var loft := outline(level)
+	for i in range(pieces.size()-1,-1,-1):
+		var part: Dictionary = pieces[i]
+		if part.kind==HULL and part.cell.y==level:
+			remove_piece(i,false)
+	layers[level] = true
+	forms.erase(level-1)
+	for id in loft.panels:
+		install(Vector3i(id.x,id.y,id.z),HULL,id.w,false)
+		pieces.back().paid = paid.get(id,0)
+	geometry_dirty = true
+	refresh()
+
 var load_moment := Vector3.ZERO
 var weight := 0.0
 
@@ -75,6 +212,8 @@ func supported(cell: Vector3i) -> bool:
 
 func allows(cell: Vector3i,kind: int,side: int) -> bool:
 	if kind==FLOOR:
+		if layers.has(cell.y):
+			return false
 		if cell.y<0 or decks.has(cell) or not supported(cell):
 			return false
 		for d in 4:
@@ -88,6 +227,8 @@ func allows(cell: Vector3i,kind: int,side: int) -> bool:
 	if not decks.has(cell):
 		return false
 	if kind in [HULL,RAIL]:
+		if layers.has(cell.y) and (kind!=HULL or not outline(cell.y).panels.has(key(cell,side))):
+			return false
 		if fittings.get(cell)==STAIRS:
 			for part in pieces:
 				if part.cell==cell and part.kind==STAIRS and part.side%2==side%2:
@@ -132,13 +273,19 @@ static func parts(kind: int) -> Array:
 				list.append([Vector3(0,y,-1.2),Vector3(2.6,.12,.16),LIGHT])
 			list.append([Vector3(0,.48,-1.2),Vector3(2.6,.96,.16),null])
 		POST:
-			list.append([Vector3(0,1,0),Vector3(.24,2,.24),DARK,true])
-			for y in [.12,1.88]:
+			list.append([Vector3(0,POST_HEIGHT*.5,0),Vector3(.24,POST_HEIGHT,.24),DARK,true])
+			for y in [.12,POST_HEIGHT-.12]:
 				list.append([Vector3(0,y,0),Vector3(.39,.24,.39),GOLD])
 		STAIRS:
-			for i in 12:
-				list.append([Vector3(0,.2*i+.12,1.19-.21667*i),Vector3(1.7,.16,.22),LIGHT.darkened(.09*(i%2))])
-			list.append([Vector3(0,1.14,0),Vector3(1.7,.12,3.54),null,false,atan2(2.4,2.6)])
+			# Keep the landing on the same grid edge. Extend the foot aft
+			# so the walkable ramp stays below the motor's slope limit.
+			var steps := ceili(STEP.y/.2)
+			var tread := RUN/steps
+			for i in steps:
+				var z := RUN-STEP.z*.5-(i+.5)*tread
+				list.append([Vector3(0,STEP.y*(i+1)/steps-.08,z),Vector3(1.7,.16,tread+.004),LIGHT.darkened(.09*(i%2))])
+			var center := Vector3(0,STEP.y*.5-.06,(RUN-STEP.z)*.5)
+			list.append([center,Vector3(1.7,.12,Vector2(RUN,STEP.y).length()),null,false,atan2(STEP.y,RUN)])
 		MAST:
 			list.append([Vector3(0,4.5,0),Vector3(.32,9,.32),DARK,true])
 			for y in [.3,2.6,8.5]:
@@ -153,6 +300,11 @@ static func parts(kind: int) -> Array:
 				var a := i*PI/4
 				list.append([Vector3(.52*sin(a),1.22+.52*cos(a),.22),Vector3(.45,.09,.1),GOLD,false,0.,-a])
 				list.append([Vector3(.35*sin(a),1.22+.35*cos(a),.22),Vector3(.065,.78,.08),DARK,false,0.,-a])
+		NET:
+			for i in 7:
+				list.append([Vector3((i-3)*.22,-1.5,0),Vector3(.036,3.,.045),DARK])
+			for i in 13:
+				list.append([Vector3(0,-i*.25,0),Vector3(1.4,.04,.055),LIGHT])
 		LOAD:
 			list.append([Vector3(0,.55,0),Vector3(1.2,1.1,1.2),WOOD,true])
 			for x in [-.48,.48]:
@@ -186,7 +338,7 @@ static func model(kind: int,preview := false,cloth := false) -> MeshInstance3D:
 	node.material_override = mat
 	return node
 
-func install(cell: Vector3i,kind: int,side: int):
+func install(cell: Vector3i,kind: int,side: int,update := true):
 	var visual := model(kind)
 	if kind==MAST:
 		var panel := model(kind,false,true)
@@ -209,25 +361,37 @@ func install(cell: Vector3i,kind: int,side: int):
 		nodes.append(shape)
 	if kind==MAST:
 		visual.rotation.y = sail_angle
-	pieces.append({"kind":kind,"cell":cell,"side":side,"nodes":nodes})
-	refresh()
+	if kind==FLOOR:
+		forms.erase(cell.y)
+	if kind==HULL and layers.has(cell.y):
+		geometry_dirty = true
+	pieces.append({"kind":kind,"cell":cell,"side":side,"nodes":nodes,"paid":0})
+	if update:
+		refresh()
 
 func undo():
 	remove_piece(pieces.size()-1)
 
-func remove_piece(index: int):
+func remove_piece(index: int,update := true):
 	var part: Dictionary = pieces.pop_at(index)
+	if part.kind==FLOOR:
+		forms.erase(part.cell.y)
+	if part.kind==HULL and layers.has(part.cell.y):
+		geometry_dirty = true
 	if part.kind==MAST:
 		canvas_panels.erase(part.nodes[0].get_child(0))
 	for node in part.nodes:
 		remove_child(node)
 		node.queue_free()
-	refresh()
+	if update:
+		refresh()
 
 func refresh():
+	revision += 1
 	decks.clear()
 	edges.clear()
 	fittings.clear()
+	nets.clear()
 	probes.clear()
 	load_moment = Vector3.ZERO
 	weight = 0
@@ -238,6 +402,8 @@ func refresh():
 		if part.kind==FLOOR:
 			decks[cell] = true
 			p.y -= .2
+		elif part.kind==NET:
+			nets[key(cell,part.side)] = part
 		elif part.kind in [HULL,RAIL]:
 			edges[key(cell,part.side)] = part.kind
 			p += Vector3(DIR[part.side])*1.2+Vector3.UP*.5
@@ -258,6 +424,27 @@ func refresh():
 		for x in [-.72,.72]:
 			for z in [-.72,.72]:
 				probes.append(point(cell)+Vector3(x,-.4,z))
+	if geometry_dirty:
+		for level in layers.keys():
+			if not pieces.any(func(part): return part.kind==HULL and part.cell.y==level):
+				layers.erase(level)
+				forms.erase(level-1)
+		rebuild_shell()
+	if form:
+		var masts := []
+		for panel in canvas_panels:
+			masts.append(panel.get_parent().position)
+		if masts!=last_masts:
+			last_masts = masts.duplicate()
+			var top_level: int = layers.keys().max()
+			stays.mesh = null if masts.is_empty() else outline(top_level).standing_rigging(masts,top_level)
+		probes.clear()
+		for sample in form.samples:
+			probes.append(sample[0])
+		# Structural timber and ballast scale with enclosed volume.
+		var ballast := form.volume*228.
+		load_moment += form.centroid*Vector3(1,.65,1)*ballast
+		weight += ballast
 	mass = weight
 	# A mast always adds speed. Its weight still affects draft and balance.
 	var hull_tonnes := (weight-sails*MASS[MAST])/1000.
@@ -266,7 +453,21 @@ func refresh():
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = load_moment/weight
 
+func _exit_tree():
+	if is_instance_valid(ocean) and ocean is Node and ocean.is_inside_tree():
+		clear_waterline()
+
+func clear_waterline():
+	if ocean and ocean.has_method("_get_shader_material"):
+		var mat: ShaderMaterial = ocean._get_shader_material()
+		if mat:
+			mat.set_shader_parameter("hull_limits",Vector2.ZERO)
+
 func _process(dt: float):
+	if form and ocean.has_method("_get_shader_material"):
+		var mat: ShaderMaterial = ocean._get_shader_material()
+		mat.set_shader_parameter("world_to_hull",global_transform.affine_inverse())
+
 	if sails==0:
 		return
 	# Turn the yard and cloth together. Project wind onto the beam so
@@ -280,10 +481,15 @@ func _process(dt: float):
 		panel.get_parent().rotation.y = sail_angle
 
 func _physics_process(_dt):
+	if freeze and settling:
+		drop_speed += 9.81*_dt
+		position.y = maxf(resting_y,position.y-drop_speed*_dt)
+		settling = position.y>resting_y+.0001
 	if freeze:
 		return
 	var wet := 0
-	for probe in probes:
+	for i in probes.size():
+		var probe: Vector3 = probes[i]
 		var offset: Vector3 = basis*probe
 		var p := position+offset
 		var depth: float = ocean.get_wave_height(Vector2(p.x,p.z))-p.y
@@ -291,10 +497,14 @@ func _physics_process(_dt):
 			continue
 		wet += 1
 		var speed := (linear_velocity+angular_velocity.cross(offset-basis*center_of_mass)).y
-		# One sample covers a quarter of a deck tile. Open rafts only
-		# displace their timber. Continuous sides add reserve displacement.
-		var lift := clampf(depth-.12*speed,0,1.7 if sealed else .4)
-		apply_force(Vector3.UP*10055*1.69*lift,offset)
+		var lift := clampf(depth-.12*speed,0,.4)*1.69
+		if form:
+			# Integral of a half ellipse, measured from keel to deck.
+			var d: float = form.samples[i][2]
+			var h := clampf(depth-.24*speed,0,d+.9)
+			var u := clampf(1.-h/d,0,1)
+			lift = form.samples[i][1]*(.5*d*(acos(u)-u*sqrt(1.-u*u))+maxf(h-d,0))
+		apply_force(Vector3.UP*10055*lift,offset)
 	# Drive in the horizontal plane so pitching into waves cannot launch the ship.
 	var forward := Vector3(-basis.z.x,0,-basis.z.z).normalized()
 	var right := forward.cross(Vector3.UP)
@@ -306,6 +516,10 @@ func _physics_process(_dt):
 
 func removal_block(index: int) -> String:
 	var target: Dictionary = pieces[index]
+	if target.kind==HULL and nets.has(key(target.cell,target.side)):
+		return "Remove the climbing net first"
+	if target.kind==FLOOR and layers.has(target.cell.y):
+		return "Remove the rounded sides on this deck first"
 	if target.kind not in [FLOOR,STAIRS,POST]:
 		return ""
 	var remaining := decks.duplicate()
@@ -341,3 +555,43 @@ func removal_block(index: int) -> String:
 			if remaining.has(c+d):
 				stack.append(c+d)
 	return "" if remaining.is_empty() else "This piece holds the ship together"
+
+func mount_for(part: Dictionary,hit: Vector3) -> Array:
+	var normal := Vector3(DIR[part.side])
+	var anchor := point(part.cell)+normal*1.32+Vector3.UP*1.53
+	if layers.has(part.cell.y):
+		var id := key(part.cell,part.side)
+		var best := INF
+		for segment in outline(part.cell.y).panel_shapes[id]:
+			var p: Vector3 = (segment[2]+segment[3])*.5+Vector3.UP*part.cell.y*STEP.y
+			var dist := p.distance_squared_to(hit)
+			if dist<best:
+				best = dist
+				var tangent: Vector3 = (segment[1]-segment[0]).normalized()
+				var dir := tangent.cross(Vector3.UP).normalized()
+				normal = dir if dir.dot(Vector3(DIR[part.side]))>=0 else -dir
+				anchor = p+normal*.22
+	return [anchor,normal]
+
+func net_pose(anchor: Vector3,normal: Vector3,drop: float) -> Transform3D:
+	var axes := Basis(Vector3.UP,atan2(normal.x,normal.z))
+	return Transform3D(axes.scaled_local(Vector3(1,drop/3.,1)),anchor)
+
+func install_net(cell: Vector3i,side: int,anchor: Vector3,normal: Vector3,drop: float,paid: int):
+	var visual := model(NET)
+	visual.transform = net_pose(anchor,normal,drop)
+	add_child(visual)
+	var area := Area3D.new()
+	area.collision_layer = 4
+	area.collision_mask = 0
+	area.monitoring = false
+	area.monitorable = false
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.38,drop,.12)
+	shape.shape = box
+	area.add_child(shape)
+	area.transform = Transform3D(visual.basis.orthonormalized(),anchor-Vector3.UP*drop*.5)
+	add_child(area)
+	pieces.append({"kind":NET,"cell":cell,"side":side,"nodes":[visual,area],"paid":paid,"anchor":anchor,"normal":normal,"drop":drop})
+	refresh()

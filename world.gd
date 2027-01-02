@@ -3,6 +3,7 @@ extends Node3D
 const Island := preload("res://island.gd")
 const Layout := preload("res://archipelago.gd")
 const SPACING := Layout.SPACING
+@export var charge_ship_materials := false
 @export var world_seed := 1337
 var active := {}
 var jobs := {}
@@ -196,9 +197,10 @@ func land_player(body: StaticBody3D, target: Vector3, generation: int) -> void:
 		$Player.set_spawn_here()
 		spawned = true
 		crew.landed()
-		banner.text="Seed %d     N  Next     Shift + N  Previous     B  Build ship" % world_seed
+		banner.text="Seed %d     N  Next     Shift + N  Previous" % world_seed
 		if crew.role==crew.CLIENT:
 			banner.text="Crew world   /   Seed %d" % world_seed
+		banner.visible = crew.role==crew.CLIENT
 		banner_time=3.
 		return
 

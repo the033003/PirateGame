@@ -14,6 +14,7 @@ var held := 0
 var just_picked := false
 signal portion(source: int,target: int,count: int)
 var can_build := true
+var round_hull := false
 var illustrations := {}
 
 signal transfer(source: int, target: int)
@@ -226,14 +227,23 @@ func _gui_input(event: InputEvent) -> void:
 			queue_redraw()
 		return
 	if page==BUILD:
+		if left and mode_box().has_point(pointer):
+			if can_build:
+				round_hull = true
+				close_requested.emit()
+				build_requested.emit(Ship.HULL)
+			accept_event()
+			return
 		hovered = -1
 		for i in Ship.NAMES.size()+1:
 			if card_rect(i).has_point(pointer):
 				hovered = i
-		mouse_default_cursor_shape = CURSOR_POINTING_HAND if hovered>=0 or over_close else CURSOR_ARROW
+		mouse_default_cursor_shape = CURSOR_POINTING_HAND if hovered>=0 or over_close or mode_box().has_point(pointer) else CURSOR_ARROW
 		queue_redraw()
 		if left and hovered>=0 and can_build:
 			var choice := hovered
+			if choice==Ship.HULL:
+				round_hull = false
 			accept_event()
 			close_requested.emit()
 			build_requested.emit(choice)
@@ -447,6 +457,8 @@ func icon(item: Dictionary,center: Vector2,canvas: Control,factor := 1.) -> void
 func draw_hotbar() -> void:
 	var canvas: Control = self if visible else hud
 	for i in BAR:
+		if not visible and hotbar.all(func(item): return item.is_empty()):
+			break
 		var box := slot(PACK+i)
 		if selected==i:
 			for j in range(1,11):
@@ -531,10 +543,15 @@ func _draw() -> void:
 		draw_string(script_font,card.position+Vector2(0,144),message,HORIZONTAL_ALIGNMENT_CENTER,680,34 if message.length()<30 else 24,INK)
 		draw_string(title,card.position+Vector2(0,222),"Click to return",HORIZONTAL_ALIGNMENT_CENTER,680,19,RED)
 
+func mode_box() -> Rect2:
+	return Rect2(origin()+Vector2(68,513),Vector2(249,48))
+
 func card_rect(i: int) -> Rect2:
 	var pos := origin()+Vector2(68,129)
 	if i==Ship.NAMES.size():
-		return Rect2(pos+Vector2(0,384),Vector2(704,48))
+		return Rect2(pos+Vector2(504,384),Vector2(200,48))
+	if i==Ship.NET:
+		return Rect2(pos+Vector2(258,384),Vector2(237,48))
 	return Rect2(pos+Vector2(i%4*179,floori(i/4.)*192),Vector2(167,178))
 
 func materials() -> Dictionary:
@@ -554,7 +571,7 @@ func draw_plans(o: Vector2):
 		icon(ROCK if name=="Rock" else STICK,strip.position+Vector2(offset_x,22),self,.46)
 		draw_string(title,strip.position+Vector2(offset_x+26,29),"%s  ×  %d"%[name,counts[name]],HORIZONTAL_ALIGNMENT_LEFT,-1,21,INK)
 		offset_x+=210.
-	for i in Ship.NAMES.size():
+	for i in Ship.NET:
 		var box := card_rect(i)
 		var lit := hovered==i
 		draw_rect(box,Color("ffebb9") if lit else Color("efd59b"))
@@ -569,14 +586,24 @@ func draw_plans(o: Vector2):
 			illustrations[i] = illustration(i)
 		for face in illustrations[i]:
 			draw_colored_polygon(Transform2D(0.,field.get_center())*face[1],face[2])
-		draw_string(title,box.position+Vector2(0,146),Ship.NAMES[i],HORIZONTAL_ALIGNMENT_CENTER,167,24,INK)
-		draw_string(title,box.position+Vector2(0,167),"%d kg" % Ship.MASS[i],HORIZONTAL_ALIGNMENT_CENTER,167,16,RED)
+		draw_string(title,box.position+Vector2(0,146),"Straight hull" if i==Ship.HULL else Ship.NAMES[i],HORIZONTAL_ALIGNMENT_CENTER,167,24,INK)
+		draw_string(title,box.position+Vector2(0,167),"One edge" if i==Ship.HULL else "%d kg" % Ship.MASS[i],HORIZONTAL_ALIGNMENT_CENTER,167,16,RED)
+	var mode := mode_box()
+	draw_rect(mode,Color("307982") if mode.has_point(pointer) else Color("193e49"))
+	draw_string(title,mode.position+Vector2(0,31),"Rounded hull",HORIZONTAL_ALIGNMENT_CENTER,mode.size.x,19,Color("fff0ce"))
+	var net := card_rect(Ship.NET)
+	draw_rect(net,Color("24636b") if hovered==Ship.NET else Color("193e49"))
+	for j in 5:
+		var offset := net.position+Vector2(14,8)
+		draw_line(offset+Vector2(j*8,0),offset+Vector2(j*8,32),Color("ecd39a"),1.5)
+		draw_line(offset+Vector2(0,j*8),offset+Vector2(32,j*8),Color("ecd39a"),1.5)
+	draw_string(title,net.position+Vector2(51,31),"Climbing net",HORIZONTAL_ALIGNMENT_CENTER,172,21,Color("fff0ce"))
 	var remove := card_rect(Ship.NAMES.size())
 	draw_rect(remove,RED if hovered==Ship.NAMES.size() else Color("663124"))
-	draw_string(title,remove.position+Vector2(0,32),"Remove piece",HORIZONTAL_ALIGNMENT_CENTER,704,22,Color("fff0ce"))
-	var help := "Choose a plan to equip the mallet"
+	draw_string(title,remove.position+Vector2(0,32),"Remove piece",HORIZONTAL_ALIGNMENT_CENTER,remove.size.x,20,Color("fff0ce"))
+	var help := "Round the targeted deck and reuse its panels" if mode.has_point(pointer) else "Choose a plan to equip the mallet"
 	if hovered>=0:
-		help = ["Start on dry sand or extend a deck edge","Seal an exposed edge","Support a deck above","Connect two decks","Guard an open edge","Catch wind to drive the ship","Steer and adjust sails","Add weight to the ship","Aim at a piece and click to remove it"][hovered]
+		help = ["Start on dry sand or extend a deck edge","Fit a single panel to an open edge","Support a deck above","Connect two decks","Guard an open edge","Catch wind to drive the ship","Steer and adjust sails","Add weight to the ship","Hang a net from a hull section","Aim at a piece and click to remove it"][hovered]
 	draw_rect(Rect2(o+Vector2(70,665),Vector2(700,42)),INK)
 	draw_string(title,o+Vector2(0,693),help if can_build else "Shipbuilding is available in solo play",HORIZONTAL_ALIGNMENT_CENTER,840,20,Color("ffecbf"))
 

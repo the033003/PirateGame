@@ -13,15 +13,18 @@ Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is au
 
 ## Building a ship in solo play
 
-Press Tab and choose Build. Pick a blueprint or Remove piece, then click the highlighted target. X toggles removal while building. B takes out or stows the mallet. Face out to sea and aim a few metres down at the sand. Left-click a green preview to place it. Use the wheel or 1–8 to pick a part, R to turn the first tile or stairs, and right-click or Z to undo. B puts the mallet away. You can still walk, jump and build while afloat.
+Press **Tab** and choose **Build**. Select a blueprint or Remove piece. Left-click a green preview to place it. Right-click or press Escape to stow the mallet.
 
-- **Raft** — Start with 1. Aim near the edge of a tile or just beyond it to extend the deck. The first tile sets the sailing direction. The chevrons on the planks point toward the bow.
-- **Upper decks** — Put a post (3) on a tile, then aim 1 at its top. Stairs (4) support a landing one tile ahead and one level up. Aim at the high end with 1. Leave the space over the stairs clear.
-- **Sides** — Aim 2 or 5 at a free outer edge. F toggles between one panel and a full straight run. Finish the footprint first. Hull panels on every bottom edge increase displacement capacity. Rails leave the hull open. Cargo (8) adds 1,500 kg per crate.
-- **Launch** — Stand on shore near the hull, face the sea and hold G. Walk alongside as it moves. You can push again after beaching on any island. Pushing a beached ship furls its sails. Heavier ships accelerate more slowly and reach lower speeds. Release G to coast. The boat slides over terrain until the bottom clears the beach. Jumping onto the deck is enough to ride it. From the water, swim toward an open edge and press Space close to it.
+- **Raft** — Start with a deck on dry sand. R rotates it. The chevrons point toward the bow. Aim near an edge to extend the deck.
+- **Upper decks** — Place a post or stairs, then aim Deck at the high end to start the next level. Decks are spaced 3.2 m apart with 2.8 m of headroom.
+- **Hull** — Select Hull for straight panels or Rounded hull for a curved preview. H switches while placing. Straight fits one edge, or F fills a row. Rounded previews the entire deck you target and credits existing panels. Fit it separately on each level. Keep upper decks supported and leave openings over stairs.
+- **Openings** — Remove piece cuts out one section without removing the keel. Fit a panel at the gap to repair it. Remove all sides on that level before changing its deck footprint.
+- **Boarding** — Fit a climbing net to an exposed hull section before launching. Face the net and hold W or press Space. Face a rail from the deck and press Space to vault out.
+- **Launch** — Stand on shore beside the hull, face the sea and hold G. Walk alongside it. Release G to coast. Pushing a beached ship furls its sails.
+- **Material costs** — Main has an optional charge_ship_materials setting, off by default. Straight panels cost four sticks, nets cost three, and curved sections use their length. Refitting credits paid sticks and returns any surplus. Other pieces are free.
 - **Sail** — Place a mast (6) with overhead clearance and a wheel (7) on a separate tile. Stow the mallet and stand near the wheel. Press E to take or leave the wheel. W unfurls the sails, S furls them, and A/D steer. Sail power stays set when you walk away.
 
-This prototype keeps one temporary vessel. Changing seed or entering multiplayer clears it. The ground slide samples terrain, so use a clear beach. Water can render through deeply loaded decks. The hull uses a perimeter check and sampled buoyancy without compartment flooding.
+This prototype keeps one temporary vessel. Changing seed or entering multiplayer clears it. The ground slide samples terrain, so use a clear beach. Rounded hulls use sampled displacement and a water mask. Compartments and flooding are still future work.
 
 Press **N** or **F6** while playing to load the next seed. Hold Shift with either key to go back. The displayed seed can also be set on Main in the editor. This test control discards the current world and resets flight. The generator levels a small landing area and the player waits for a dry terrain hit before controls resume.
 

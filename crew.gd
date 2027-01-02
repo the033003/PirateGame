@@ -302,7 +302,7 @@ func _physics_process(dt: float) -> void:
 	tick+=1
 	if not world.spawned or role==CONNECTING:
 		return
-	if role==SOLO and world.yard.steering:
+	if role==SOLO and (world.yard.steering or world.yard.climbing):
 		return
 	var cmd := me.read_command()
 	if role==CLIENT:
@@ -331,7 +331,7 @@ func _process(dt: float) -> void:
 		pawn.rotation.y=lerp_angle(pawn.rotation.y,state[2],weight)
 		pawn.velocity=state[1]
 		pawn.swimming=state[4]
-	info.text="F2  Crew" if role==SOLO else "%s   %d / %d   F2" % [["Solo","Hosting","Joining","Crew"][role],remotes.size()+1,MAX_CREW]
+	info.text="" if role==SOLO else "%s   %d / %d   F2" % [["Solo","Hosting","Joining","Crew"][role],remotes.size()+1,MAX_CREW]
 	if panel.visible:
 		address.visible=role==SOLO
 		buttons["Host a crew"].visible=role==SOLO

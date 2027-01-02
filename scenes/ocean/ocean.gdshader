@@ -176,7 +176,20 @@ vec2 foam_cells(vec2 uv,float pressure,float footprint){
 	return vec2(edge*.78+sparkle,core)*life*(1.-smoothstep(.15,.55,footprint));
 }
 
+// The ship supplies a strip of local centerline and half-beam samples.
+uniform vec2 hull_limits = vec2(0.);
+uniform mat4 world_to_hull;
+uniform sampler2D hull_widths : filter_linear, repeat_disable;
+
 void fragment() {
+	if (hull_limits.y > hull_limits.x) {
+		vec3 local = (world_to_hull * vec4(world_pos,1.)).xyz;
+		float t = (local.z-hull_limits.x)/(hull_limits.y-hull_limits.x);
+		if (t>0. && t<1. && local.y>-.18 && local.y<1.5) {
+			vec2 section = texture(hull_widths,vec2((t*255.+.5)/256.,.5)).rg;
+			if (abs(local.x-section.x)<section.y*.96) discard;
+		}
+	}
 	float t = (wave_clock < 0.0 ? TIME : wave_clock) + time_offset;
 	vec3 N = normalize(NORMAL);
 	vec3 V = normalize(VIEW);
