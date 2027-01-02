@@ -92,6 +92,9 @@ func run():
 	check(boat.canvas_panels[0].position.y>11. and boat.stays.mesh!=null,"Furled sail and standing rigging follow tall yard")
 	check(not boat.form.clear_stay(Vector3(-4,8,-1),Vector3(4,8,-1),boat.last_masts),"Reject stay across tall sail")
 	check(boat.form.clear_stay(Vector3(0,4,1),Vector3(0,11,.2),boat.last_masts),"Allow stay aft of rotating cloth")
+	boat.install(Vector3i(0,0,2),Ship.MAST,0)
+	check(boat.last_masts.size()==2 and boat.stays.mesh.get_surface_count()>0,"Mixed-height rigging builds on separate rail stations")
+	boat.undo()
 	boat.throttle = 1.
 	check(boat.canvas_panels[0].position.y==0.,"Tall sail unfurls to full size")
 	boat.settling = false
@@ -103,6 +106,8 @@ func run():
 	for i in 270:
 		await physics_frame
 		if i>115: boat.rudder = .48
+	check(boat.spray_power>0. and boat.spray[0].emitting,"Bow spray at sailing speed")
+	await shot("bow-spray",boat.to_global(Vector3(13,5,-22)),boat.to_global(Vector3(0,0,-11)))
 	check(boat.wake_active and boat.wake_history.size()==15,"Sailing leaves a trail")
 	var mat: ShaderMaterial = boat.ocean._get_shader_material()
 	var bounds: Vector4 = mat.get_shader_parameter("wake_bounds")
@@ -110,6 +115,7 @@ func run():
 	await shot("ship-wake",boat.position+Vector3(-25,54,54),boat.position+Vector3(0,0,18))
 	boat.freeze = true
 	for i in 20: boat.update_wake(boat.wake_lifetime/15.)
+	check(not boat.spray[0].emitting,"Spray shuts off when frozen")
 	check(not boat.wake_active and mat.get_shader_parameter("wake_bounds")==Vector4.ZERO,"Wake dissipates after stopping")
 	boat.queue_free()
 	await process_frame

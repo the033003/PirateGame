@@ -693,7 +693,7 @@ func _physics_process(dt):
 			boat.throttle = clampf(boat.throttle+dt*Input.get_axis("move_back","move_forward")*.4,0,1)
 			boat.rudder = Input.get_axis("move_right","move_left")
 			var knots := Vector2(boat.linear_velocity.x,boat.linear_velocity.z).length()*1.94384
-			hud.text = "%.1f kn      /      %d%% sail      /      E  Leave wheel" % [knots,roundi(boat.throttle*100)]
+			hud.text = "%.1f kn      /      %d%% sail      /      (E)  Leave wheel" % [knots,roundi(boat.throttle*100)]
 			hud.show()
 		return
 	if not enabled:
@@ -743,7 +743,7 @@ func _physics_process(dt):
 			hud.text = Ship.NAMES[tool]+"    /    "+hint
 		hud.show()
 	elif wheel:
-		hud.text = "E   Take the wheel"
+		hud.text = "(E)   Take the wheel"
 		hud.show()
 	elif can_push:
 		hud.text = "G   Push"

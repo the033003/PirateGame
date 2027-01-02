@@ -4,7 +4,7 @@ extends Node
 const Player := preload("res://scenes/player/player.gd")
 const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
 const PORT := 28741
-const VERSION := 5
+const VERSION := 6
 const MAX_CREW := 4
 enum { SOLO, HOST, CONNECTING, CLIENT }
 

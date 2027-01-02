@@ -36,5 +36,9 @@ void fragment(){
 	stone+=vec3(.057,.047,.032)*exposure*(1.-smoothstep(.008,.031+aa,abs(line-.056)))*smoothstep(.08,.21,fleck);
 	ALBEDO=mix(stone,vec3(.125,.155,.056),lichen*.82)*COLOR.r*COLOR.g*(1.-.54*wet);
 	ROUGHNESS=mix(clamp(dot(w,vec3(a.b,b.b,c.b)),.64,.96),.28,wet);
+	float vein=COLOR.b*(1.-smoothstep(.045,.085+aa,abs(fract(band*2.+grain.g*.55)-.5)));
+	ALBEDO=mix(ALBEDO,vec3(.91,.47,.11),vein);
+	ROUGHNESS=mix(ROUGHNESS,.34,vein);
+	METALLIC=.52*vein;
 	NORMAL=normalize(mat3(VIEW_MATRIX)*(n+micro*1.27));
 }

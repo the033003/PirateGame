@@ -8,6 +8,8 @@ var indices := PackedInt32Array()
 var blocks := PackedInt32Array()
 const SMALL_RADIUS := .35
 var loose := {}
+var ranges := {}
+var ore := {}
 var fixed_indices := PackedInt32Array()
 var rng := RandomNumberGenerator.new()
 
@@ -33,6 +35,11 @@ func build(placements: Array[Transform3D], heights: PackedFloat32Array, width: i
 			shell[Mesh.ARRAY_INDEX] = faces
 			loose[i] = shell
 		else:
+			ranges[i] = Vector2i(fixed_indices.size(),indices.size()-first)
+			if i%4==0:
+				ore[i] = true
+				for j in range(blocks[i],colors.size()):
+					colors[j].b = 1.
 			fixed_indices.append_array(indices.slice(first))
 
 func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step: float) -> void:

@@ -300,46 +300,41 @@ func standing_rigging(masts: Array,fore_anchor: Vector3) -> ArrayMesh:
 	surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rope := Color("42291d")
-	var stern: Dictionary = sections.back()
+	# Each mast row owns a narrow fore/aft strip. Only the outermost
+	# mast on each side can run shrouds to that rail.
+	masts.sort_custom(func(a,b): return a.foot.z<b.foot.z or (a.foot.z==b.foot.z and a.foot.x<b.foot.x))
 	var last := fore_anchor
-	masts.sort_custom(func(a,b): return a.foot.z<b.foot.z)
 	for mast in masts:
 		var foot: Vector3 = mast.foot
 		var size: float = mast.scale
 		var peak := foot+Vector3.UP*8.85*size
-		if clear_stay(last,peak,masts):
+		if last.z<peak.z and clear_stay(last,peak,masts):
 			beam_between(last,peak,.031,rope)
 		last = peak
 		var nearest: Dictionary = sections[0]
 		for s in sections:
-			if absf(s.z-foot.z-size)<absf(nearest.z-foot.z-size):
+			if absf(s.z-foot.z)<absf(nearest.z-foot.z):
 				nearest = s
 		for side in ["left","right"]:
-			var base: Vector3 = nearest[side][21]+Vector3.UP*level*DECK_HEIGHT
-			var left := base+Vector3.FORWARD*.68
-			var right := base+Vector3.BACK*.68
-			var head := peak+Vector3(0,-1.35,.15)*size
-			var end := head
-			# A short aft spreader leads the shrouds under the sail on
-			# broad hulls where a straight run would pierce the canvas.
-			if not clear_stay(left,head,masts) or not clear_stay(right,head,masts):
-				end = foot+Vector3(-.62 if side=="left" else .62,2.55,1.28)*size
-				if not clear_stay(end,head,masts) or not clear_stay(left,end,masts) or not clear_stay(right,end,masts):
-					continue
-				beam_between(foot+Vector3.UP*2.55*size,end,.06,OAK)
-				beam_between(end,head,.032,rope)
+			var sign_x := -1. if side=="left" else 1.
+			if masts.any(func(other): return other.foot.z==foot.z and (other.foot.x-foot.x)*sign_x>0.):
+				continue
+			var index := sections.find(nearest)
+			var lift := Vector3.UP*level*DECK_HEIGHT
+			var left: Vector3 = sections[maxi(0,index-1)][side][21]+lift
+			var right: Vector3 = sections[mini(index+1,sections.size()-1)][side][21]+lift
+			var root := peak-Vector3.UP*.34*size
+			var end := Vector3(nearest[side][21].x,root.y,foot.z)
+			# Keep the low part vertical alongside the rail. On a narrow
+			# deck, omit a shroud if the rotating sail would foul it.
+			if not clear_stay(root,end,masts) or not clear_stay(left,end,masts) or not clear_stay(right,end,masts) or not clear_stay(left.lerp(right,.5),end,masts):
+				continue
+			beam_between(root,end,.063,OAK)
 			for j in 3:
 				beam_between(left.lerp(right,j*.5),end,.025,rope)
-			var rungs := clampi(int(base.distance_to(end)/.6),2,18)
+			var rungs := clampi(int(left.distance_to(end)/.6),2,20)
 			for j in rungs:
 				var t := (j+.6)*.76/rungs
 				beam_between(left.lerp(end,t),right.lerp(end,t),.016,rope)
-		var flag := Color("9c2921")
-		var corner := peak+Vector3.BACK*1.8*size
-		quad(peak,peak-Vector3.UP*.52*size,corner-Vector3.UP*.23*size,corner,flag)
-	for side in ["left","right"]:
-		var tie: Vector3 = stern[side][21]+Vector3.UP*level*DECK_HEIGHT
-		if clear_stay(last,tie,masts):
-			beam_between(last,tie,.027,rope)
 	surface.generate_normals()
 	return surface.commit()

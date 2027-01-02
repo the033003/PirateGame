@@ -74,6 +74,9 @@ var wake_history := PackedVector4Array()
 var wake_clock := 0.
 var wake_active := false
 var water_contact := 0.
+var spray := []
+var spray_power := 0.
+var spray_shape := []
 
 func outline(level := 0) -> Hull:
 	if not forms.has(level):
@@ -503,10 +506,15 @@ func measure_waterline() -> void:
 		half_beam = aft.half
 	else:
 		var stern := Rect2()
+		var bow := Rect2()
 		for cell in decks:
 			if cell.y!=0:
 				continue
 			var tile := Rect2(Vector2(cell.x,cell.z)*STEP.x-Vector2.ONE*STEP.x*.5,Vector2.ONE*STEP.x)
+			if not bow.has_area() or tile.position.y<bow.position.y:
+				bow = tile
+			elif tile.position.y==bow.position.y:
+				bow = bow.merge(tile)
 			bounds = bounds.merge(tile) if bounds.has_area() else tile
 			if not stern.has_area() or tile.end.y>stern.end.y:
 				stern = tile
@@ -514,12 +522,81 @@ func measure_waterline() -> void:
 				stern = stern.merge(tile)
 		transom = Vector3(stern.get_center().x,0,bounds.end.y)
 		half_beam = stern.size.x*.5
+		prepare_spray(bow)
+	if form:
+		prepare_spray(bounds)
 	wake_lifetime = clampf(2.6+bounds.size.y*.095+bounds.size.x*.075,3.,8.)
+
+func prepare_spray(bow: Rect2):
+	if spray_shape==[bow,form]:
+		return
+	spray_shape = [bow,form]
+	for jet in spray:
+		jet.queue_free()
+	spray.clear()
+	if not bow.has_area():
+		return
+	var foam := GradientTexture2D.new()
+	foam.fill = GradientTexture2D.FILL_RADIAL
+	foam.fill_from = Vector2(.5,.5)
+	foam.fill_to = Vector2(1.,.5)
+	foam.gradient = Gradient.new()
+	foam.gradient.colors = PackedColorArray([Color("edffffed"),Color("abedff00")])
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = foam
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.billboard_keep_scale = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var drop := QuadMesh.new()
+	drop.material = mat
+	for side in [-1,1]:
+		for i in 6:
+			var t := i/5.
+			var point_local := Vector3(bow.get_center().x+side*bow.size.x*.5*t,0,bow.position.y-.08)
+			if form:
+				var section: Dictionary = form.sections[roundi(t*minf(form.sections.size()*.36,13.))]
+				point_local = Vector3(section.mid+side*(section.half+.08),0,section.z)
+			var jet := CPUParticles3D.new()
+			jet.emitting = false
+			jet.mesh = drop
+			jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			jet.amount = 75
+			jet.lifetime = .79
+			jet.randomness = .48
+			jet.spread = 26.
+			jet.gravity = Vector3.DOWN*12.
+			jet.local_coords = false
+			jet.color_ramp = Gradient.new()
+			jet.color_ramp.colors = PackedColorArray([Color.WHITE,Color(1,1,1,0)])
+			jet.set_meta("origin",point_local)
+			jet.set_meta("fan",Vector3(side*(2.9-t),5.55-1.7*t,-.65))
+			add_child(jet)
+			spray.append(jet)
+
+func update_spray(speed: float):
+	spray_power = smoothstep(2.8,4.6,speed)*smoothstep(0.,.35,water_contact) if not freeze else 0.
+	var growth := spray_power*(1.+.32*smoothstep(4.6,16.,speed))
+	for jet in spray:
+		jet.emitting = growth>.01
+		if not jet.emitting:
+			continue
+		var p := to_global(jet.get_meta("origin"))
+		p.y = ocean.get_wave_height(Vector2(p.x,p.z))+.06
+		jet.global_position = p
+		var launch: Vector3 = global_basis*jet.get_meta("fan")*growth+linear_velocity*.47
+		jet.direction = launch.normalized()
+		jet.initial_velocity_min = launch.length()*.52
+		jet.initial_velocity_max = launch.length()
+		jet.scale_amount_min = .055*growth
+		jet.scale_amount_max = .34*growth
 
 func update_wake(dt: float) -> void:
 	if not ocean or not ocean.has_method("_get_shader_material"):
 		return
 	var speed := maxf(0.,-linear_velocity.dot(global_basis.z))
+	update_spray(speed)
 	var power := smoothstep(.4,6.,speed)*smoothstep(0.,.35,water_contact) if not freeze else 0.
 	if power==0. and not wake_active:
 		return

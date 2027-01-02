@@ -165,15 +165,15 @@ func install(c: Vector2i, data: Island) -> void:
 	body.scale = Vector3(Island.STEP,1,Island.STEP)
 	body.add_child(col)
 	land.add_child(body)
-	add_batch(land,palm,data.trees)
+	var palms := add_batch(land,palm,data.trees)
 	if not data.geology.fixed_indices.is_empty():
 		add_geology(land,data.geology.mesh_arrays())
 	add_batch(land,shrub,data.bushes)
-	add_batch(land,canopy,data.canopies)
+	var hardwood := add_batch(land,canopy,data.canopies)
 	add_batch(land,grass,data.tufts)
 	add_child(land)
 	active[c] = land
-	crew.loot.populate(c,land,data)
+	crew.loot.populate(c,land,data,palms,hardwood)
 	$Ocean.register_coast(c,land.position,data.heights)
 	if c==focus:
 		$Ocean.set_coast(land)
@@ -222,9 +222,9 @@ func add_geology(land: Node3D, arrays: Array) -> MeshInstance3D:
 	land.add_child(surface)
 	return surface
 
-func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> void:
+func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> MultiMesh:
 	if transforms.is_empty():
-		return
+		return null
 	var grove := MultiMeshInstance3D.new()
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -241,6 +241,7 @@ func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> voi
 		grove.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	grove.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	land.add_child(grove)
+	return batch
 
 func _unhandled_input(event: InputEvent) -> void:
 	if crew.inventory.visible or crew.panel.visible or crew.role==crew.CONNECTING or (crew.role==crew.CLIENT and not crew.admitted):
