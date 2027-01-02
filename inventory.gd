@@ -1,6 +1,14 @@
 extends Control
 
+signal build_requested(kind: int)
 signal close_requested
+
+const Ship = preload("res://ship.gd")
+const BUILD := 3
+var plans := false
+var can_build := true
+var illustrations := {}
+
 signal transfer(source: int, target: int, bundle_id: int)
 
 const COLUMNS := 6
@@ -19,8 +27,8 @@ const BOTTLE := {
 	"use":"read", "info":"A corked glass bottle containing a rolled note."
 }
 const ACTIONS := ["Equip","Use","Drop","Info"]
-const TABS := ["CRAFT","MAP","QUESTS"]
-const COLORS := [Color("ad382c"),Color("366c47"),Color("e7b63c")]
+const TABS := ["CRAFT","MAP","QUESTS","BUILD"]
+const COLORS := [Color("ad382c"),Color("366c47"),Color("e7b63c"),Color("195560")]
 
 var items: Array[Dictionary] = []
 var hotbar: Array[Dictionary] = []
@@ -39,7 +47,7 @@ var title := SystemFont.new()
 var script_font := SystemFont.new()
 var rng := RandomNumberGenerator.new()
 var hud := Control.new()
-var extension := [0.,0.,0.]
+var extension := [0.,0.,0.,0.]
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -66,6 +74,7 @@ func reset() -> void:
 	dismiss()
 
 func dismiss() -> void:
+	plans = false
 	dragging = -1
 	hovered = -1
 	context = -1
@@ -104,7 +113,11 @@ func show_text(label: String, text: String) -> void:
 	queue_redraw()
 
 func back() -> void:
-	if not message.is_empty() or context>=0:
+	if plans:
+		plans = false
+		hovered = -1
+		queue_redraw()
+	elif not message.is_empty() or context>=0:
 		message = ""
 		context = -1
 		queue_redraw()
@@ -170,6 +183,27 @@ func _gui_input(event: InputEvent) -> void:
 		queue_redraw()
 		return
 	var over_close := pointer.distance_to(origin()+Vector2(770,94))<23.
+	var left: bool = click and event.button_index==MOUSE_BUTTON_LEFT
+	if left and ribbon(BUILD).has_point(pointer) and dragging<0:
+		plans = not plans
+		hovered = -1
+		queue_redraw()
+		return
+	if plans:
+		hovered = -1
+		for i in Ship.NAMES.size()+1:
+			if card_rect(i).has_point(pointer):
+				hovered = i
+		mouse_default_cursor_shape = CURSOR_POINTING_HAND if hovered>=0 or over_close else CURSOR_ARROW
+		queue_redraw()
+		if left and over_close:
+			close_requested.emit()
+		elif left and hovered>=0 and can_build:
+			var choice := hovered
+			accept_event()
+			close_requested.emit()
+			build_requested.emit(choice)
+		return
 	var previous := hovered
 	hovered = -1
 	for i in range(BUNDLE+int(bundle_id!=0)):
@@ -268,7 +302,7 @@ func parchment(o: Vector2) -> void:
 	var x := o+Vector2(770,94)
 	for s in [-1,1]:
 		stroke(x-Vector2(12,12*s),x+Vector2(12,12*s),RED,5)
-	draw_string(title,o+Vector2(0,93),"INVENTORY",HORIZONTAL_ALIGNMENT_CENTER,840,45,INK)
+	draw_string(title,o+Vector2(0,93),"SHIPWRIGHT" if plans else "INVENTORY",HORIZONTAL_ALIGNMENT_CENTER,840,45,INK)
 
 func bottle(center: Vector2, canvas: Control, scale_factor := 1.) -> void:
 	canvas.draw_set_transform(center,-.56,Vector2.ONE*scale_factor)
@@ -322,8 +356,11 @@ func _draw() -> void:
 		draw_polyline(outline,INK,2,true)
 		for y in [6,54]:
 			draw_dashed_line(a+Vector2(5,y),Vector2(b.x-10,a.y+y),Color("fff4c599"),1.5,5)
-		draw_string(title,a+Vector2(0,38),TABS[i],HORIZONTAL_ALIGNMENT_CENTER,r.size.x-10,22,INK if i==2 else Color("fff0cb"))
+		draw_string(title,a+Vector2(0,38),"PACK" if plans and i==BUILD else TABS[i],HORIZONTAL_ALIGNMENT_CENTER,r.size.x-10,22,INK if i==2 else Color("fff0cb"))
 	parchment(o)
+	if plans:
+		draw_plans(o)
+		return
 	if bundle_id:
 		var panel := slot(BUNDLE).grow_individual(38,64,38,30)
 		draw_rect(panel,Color("e5c183"))
@@ -361,3 +398,65 @@ func _draw() -> void:
 		draw_string(title,card.position+Vector2(0,69),heading,HORIZONTAL_ALIGNMENT_CENTER,680,32,RED)
 		draw_string(script_font,card.position+Vector2(0,144),message,HORIZONTAL_ALIGNMENT_CENTER,680,34 if message.length()<30 else 24,INK)
 		draw_string(title,card.position+Vector2(0,222),"Click to return",HORIZONTAL_ALIGNMENT_CENTER,680,19,RED)
+
+func card_rect(i: int) -> Rect2:
+	var pos := origin()+Vector2(68,129)
+	if i==Ship.NAMES.size():
+		return Rect2(pos+Vector2(0,384),Vector2(704,48))
+	return Rect2(pos+Vector2(i%4*179,floori(i/4.)*192),Vector2(167,178))
+
+func draw_plans(o: Vector2):
+	for i in Ship.NAMES.size():
+		var box := card_rect(i)
+		var lit := hovered==i
+		draw_rect(box,Color("ffebb9") if lit else Color("efd59b"))
+		frame(box,RED if lit else INK,2)
+		var field := box.grow_individual(-6,-6,-6,-58)
+		draw_rect(field,Color("266470") if lit else Color("193e49"))
+		for x in range(8,155,14):
+			draw_line(field.position+Vector2(x,0),field.position+Vector2(x,114),Color("bdeadd14"))
+		for y in range(8,114,14):
+			draw_line(field.position+Vector2(0,y),field.position+Vector2(155,y),Color("bdeadd14"))
+		if not illustrations.has(i):
+			illustrations[i] = illustration(i)
+		for face in illustrations[i]:
+			draw_colored_polygon(Transform2D(0.,field.get_center())*face[1],face[2])
+		draw_string(title,box.position+Vector2(0,146),Ship.NAMES[i],HORIZONTAL_ALIGNMENT_CENTER,167,24,INK)
+		draw_string(title,box.position+Vector2(0,167),"%d kg" % Ship.MASS[i],HORIZONTAL_ALIGNMENT_CENTER,167,16,RED)
+	var remove := card_rect(Ship.NAMES.size())
+	draw_rect(remove,RED if hovered==Ship.NAMES.size() else Color("663124"))
+	draw_string(title,remove.position+Vector2(0,32),"Remove piece",HORIZONTAL_ALIGNMENT_CENTER,704,22,Color("fff0ce"))
+	var help := "Choose a plan to equip the mallet"
+	if hovered>=0:
+		help = ["Start on dry sand or extend a deck edge","Seal an exposed edge","Support a deck above","Connect two decks","Guard an open edge","Catch wind to drive the ship","Steer and adjust sails","Add weight to the ship","Aim at a piece and click to remove it"][hovered]
+	draw_string(title,o+Vector2(0,602),help if can_build else "Shipbuilding is available in solo play",HORIZONTAL_ALIGNMENT_CENTER,840,20,INK)
+
+# Project the visible faces of each timber onto the card once.
+func illustration(kind: int) -> Array:
+	var view := Basis(Vector3.RIGHT,.49)*Basis(Vector3.UP,-.62)
+	var faces := []
+	var bounds := Rect2()
+	for item in Ship.parts(kind):
+		if item[2]==null:
+			continue
+		var rot := Basis.from_euler(Vector3(item[4] if item.size()>4 else 0.,item[6] if item.size()>6 else 0.,item[5] if item.size()>5 else 0.))
+		var axes := view*rot
+		for axis in 3:
+			var normal := axes[axis]*signf(axes[axis].z)
+			if absf(normal.z)<.001:
+				continue
+			var center: Vector3 = view*item[0]+normal*item[1][axis]*.5
+			var u: Vector3 = axes[(axis+1)%3]*item[1][(axis+1)%3]*.5
+			var v: Vector3 = axes[(axis+2)%3]*item[1][(axis+2)%3]*.5
+			var poly := PackedVector2Array()
+			for pt in [center-u-v,center+u-v,center+u+v,center-u+v]:
+				var q := Vector2(pt.x,-pt.y)
+				bounds = Rect2(q,Vector2.ZERO) if faces.is_empty() and poly.is_empty() else bounds.expand(q)
+				poly.append(q)
+			var color: Color = item[2]
+			faces.append([center.z,poly,color.lightened(.13+.15*normal.y)])
+	faces.sort_custom(func(a,b): return a[0]<b[0])
+	var scale_by := minf(132./bounds.size.x,97./bounds.size.y)
+	for face in faces:
+		face[1] = Transform2D(0.,Vector2.ONE*scale_by,0.,-bounds.get_center()*scale_by)*face[1]
+	return faces

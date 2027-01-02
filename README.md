@@ -11,6 +11,18 @@ Open project.godot with Godot 4.8 Standard and press F5. The project uses Forwar
 
 Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is automatic. V toggles survey flight in solo play. In flight Space ascends and Ctrl descends. Escape toggles mouse capture.
 
+## Building a ship in solo play
+
+Press Tab and choose Build. Pick a blueprint or Remove piece, then click the highlighted target. X toggles removal while building. B takes out or stows the mallet. Face out to sea and aim a few metres down at the sand. Left-click a green preview to place it. Use the wheel or 1–8 to pick a part, R to turn the first tile or stairs, and right-click or Z to undo. B puts the mallet away. You can still walk, jump and build while afloat.
+
+- **Raft** — Start with 1. Aim near the edge of a tile or just beyond it to extend the deck. The first tile sets the sailing direction. The chevrons on the planks point toward the bow.
+- **Upper decks** — Put a post (3) on a tile, then aim 1 at its top. Stairs (4) support a landing one tile ahead and one level up. Aim at the high end with 1. Leave the space over the stairs clear.
+- **Sides** — Aim 2 or 5 at a free outer edge. F toggles between one panel and a full straight run. Finish the footprint first. Hull panels on every bottom edge increase displacement capacity. Rails leave the hull open. Cargo (8) adds 1,500 kg per crate.
+- **Launch** — Stand on shore near the hull, face the sea and hold G. Walk alongside as it moves. You can push again after beaching on any island. Pushing a beached ship furls its sails. Heavier ships accelerate more slowly and reach lower speeds. Release G to coast. The boat slides over terrain until the bottom clears the beach. Jumping onto the deck is enough to ride it. From the water, swim toward an open edge and press Space close to it.
+- **Sail** — Place a mast (6) with overhead clearance and a wheel (7) on a separate tile. Stow the mallet and stand near the wheel. Press E to take or leave the wheel. W unfurls the sails, S furls them, and A/D steer. Sail power stays set when you walk away.
+
+This prototype keeps one temporary vessel. Changing seed or entering multiplayer clears it. The ground slide samples terrain, so use a clear beach. Water can render through deeply loaded decks. The hull uses a perimeter check and sampled buoyancy without compartment flooding.
+
 Press **N** or **F6** while playing to load the next seed. Hold Shift with either key to go back. The displayed seed can also be set on Main in the editor. This test control discards the current world and resets flight. The generator levels a small landing area and the player waits for a dry terrain hit before controls resume.
 
 Press **Tab** after landing to open the inventory. Scroll the mouse wheel to select a glowing hotbar slot. Drag items between the pack and hotbar, or release outside the grid to cancel. Right-click an item to equip it in the selected slot, use it, drop it or inspect its details. Using the bottle opens the note. The Craft, Map and Quests ribbons are hover previews only.
@@ -60,6 +72,7 @@ Run from the repository root with Godot 4.8 on PATH. Substitute the local consol
 godot --headless --import
 godot --headless --script tools/test_movement.gd
 godot --headless --script tools/test_inventory.gd
+godot --headless --script tools/test_ship.gd
 python tools/test_sessions.py
 godot --headless --script check.gd
 godot --resolution 1280x720 --script check.gd
