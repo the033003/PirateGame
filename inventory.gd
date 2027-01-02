@@ -8,7 +8,6 @@ const BUILD := 3
 const MAP := 1
 const PACK_TAB := 4
 var page := PACK_TAB
-var return_page := -1
 var world: Node
 var chart := preload("res://chart.gd").new()
 var held := 0
@@ -40,20 +39,6 @@ const BOTTLE := {
 	"name":"Message in a bottle", "description":"LMAO! You are lost!",
 	"category":"Valuable", "use":"read", "info":"A corked glass bottle containing a rolled note."
 }
-const CRAFT := 0
-const MAKE := -4
-const HARVEST := -5
-const WOOD := {"name":"Wood","category":"Crafting","stack":true,"description":"Timber cut from an island tree."}
-const ORE := {"name":"Ore","category":"Crafting","stack":true,"description":"Raw metal from a golden vein."}
-const TOOLS := [
-	{"name":"Pickaxe","category":"Tool","description":"Break boulders and mine ore."},
-	{"name":"Shovel","category":"Tool","description":"Digging is not available yet."},
-	{"name":"Axe","category":"Tool","description":"Fell trees for wood and sticks."},
-	{"name":"Flag","category":"Flag","description":"Click a mast to fly LMAO!"}
-]
-const TOOL_COST := {"Rock":5,"Stick":5}
-const FLAG_COST := {"Message in a bottle":1,"Stick":2}
-signal craft(index: int)
 const ACTIONS := ["Equip","Use","Drop","Info"]
 const TABS := ["CRAFT","MAP","QUESTS","BUILD","INVENTORY"]
 const COLORS := [Color("ad382c"),Color("366c47"),Color("e7b63c"),Color("195560"),Color("764127")]
@@ -62,7 +47,7 @@ var items: Array[Dictionary] = []
 var hotbar: Array[Dictionary] = []
 var selected := 0
 var nearby := ""
-var show_collect := false
+var prompt := ""
 var notices: Array[Dictionary] = []
 var hovered := -1
 var dragging := -1
@@ -91,7 +76,6 @@ func _ready() -> void:
 
 func reset() -> void:
 	chart.reset()
-	return_page = -1
 	page = PACK_TAB
 	items.clear()
 	hotbar.clear()
@@ -102,25 +86,10 @@ func reset() -> void:
 	items[0] = BOTTLE
 	selected = 0
 	nearby = ""
-	show_collect = false
 	notices.clear()
 	dismiss()
 
-func quick_map() -> void:
-	if return_page<0:
-		return_page = page
-	page = MAP
-	cancel_hold()
-	context = -1
-	message = ""
-	hovered = -1
-	queue_redraw()
-
 func dismiss() -> void:
-	if return_page>=0:
-		page = return_page
-		return_page = -1
-	chart.close_menu()
 	chart.panning = false
 	cancel_hold()
 	hovered = -1
@@ -154,10 +123,7 @@ func show_text(label: String, text: String) -> void:
 	queue_redraw()
 
 func back() -> void:
-	if chart.menu_open:
-		chart.close_menu()
-		queue_redraw()
-	elif not message.is_empty() or context>=0:
+	if not message.is_empty() or context>=0:
 		message = ""
 		context = -1
 		queue_redraw()
@@ -210,8 +176,6 @@ func _process(dt: float) -> void:
 			notice.time-=dt
 		while not notices.is_empty() and notices.back().time<=0.:
 			notices.pop_back()
-			if visible and page==CRAFT:
-				queue_redraw()
 		hud.queue_redraw()
 	if not visible:
 		return
@@ -245,11 +209,10 @@ func _gui_input(event: InputEvent) -> void:
 	var over_close := pointer.distance_to(origin()+Vector2(770,94))<23.
 	var left: bool = click and event.button_index==MOUSE_BUTTON_LEFT
 	if left:
-		for index in [PACK_TAB,MAP,BUILD,CRAFT]:
+		for index in [PACK_TAB,MAP,BUILD]:
 			if ribbon(index).has_point(pointer):
 				page = index
 				cancel_hold()
-				chart.close_menu()
 				chart.panning = false
 				hovered = -1
 				queue_redraw()
@@ -257,17 +220,10 @@ func _gui_input(event: InputEvent) -> void:
 		if over_close:
 			close_requested.emit()
 			return
-	if page==CRAFT:
-		if left:
-			for i in TOOLS.size():
-				if recipe_box(i).has_point(pointer) and affordable(i):
-					craft.emit(i)
-		queue_redraw()
-		return
 	if page==MAP:
 		chart.input(event,origin())
 		mouse_default_cursor_shape = CURSOR_DRAG if chart.panning else CURSOR_ARROW
-		if chart.panning or click or chart.menu_open:
+		if chart.panning or click:
 			queue_redraw()
 		return
 	if page==BUILD:
@@ -478,32 +434,12 @@ func bottle(center: Vector2, canvas: Control, scale_factor := 1.) -> void:
 func icon(item: Dictionary,center: Vector2,canvas: Control,factor := 1.) -> void:
 	canvas.draw_set_transform(center,0.,Vector2.ONE*factor)
 	match item.name:
-		"Rock","Ore":
+		"Rock":
 			var shape := PackedVector2Array([Vector2(-36,10),Vector2(-23,-16),Vector2(1,-29),Vector2(28,-17),Vector2(37,11),Vector2(18,26),Vector2(-22,24),Vector2(-36,10)])
 			canvas.draw_colored_polygon(shape,Color("736f67"))
 			canvas.draw_colored_polygon(PackedVector2Array([shape[0],shape[1],shape[2],shape[3],Vector2(7,2)]),Color("bfb8a6"))
 			canvas.draw_polyline(shape,INK,3,true)
 			canvas.draw_polyline(PackedVector2Array([shape[0],Vector2(7,2),shape[5]]),Color("514a43"),2,true)
-			if item.name=="Ore":
-				canvas.draw_line(shape[1],shape[5],Color("ffbe39"),8,true)
-		"Flag":
-			canvas.draw_texture_rect(preload("res://ensign.gd").print_texture(),Rect2(-42,-25,84,50),false)
-		"Pickaxe","Axe","Shovel":
-			canvas.draw_line(Vector2(-26,35),Vector2(14,-20),INK,12,true)
-			canvas.draw_line(Vector2(-26,35),Vector2(14,-20),Color("ad6634"),7,true)
-			var head := PackedVector2Array([Vector2(-20,-36),Vector2(6,-33),Vector2(31,-14),Vector2(38,9),Vector2(21,-6),Vector2(0,-22)])
-			if item.name=="Axe":
-				head = PackedVector2Array([Vector2(-25,-39),Vector2(24,-21),Vector2(14,-9),Vector2(-32,-9)])
-			elif item.name=="Shovel":
-				head = PackedVector2Array([Vector2(-3,-25),Vector2(32,-39),Vector2(28,-5),Vector2(20,0)])
-			canvas.draw_colored_polygon(head,Color("879597"))
-			head.append(head[0])
-			canvas.draw_polyline(head,INK,3,true)
-		"Wood":
-			canvas.draw_line(Vector2(-20,20),Vector2(20,-20),INK,34,true)
-			canvas.draw_line(Vector2(-20,20),Vector2(20,-20),Color("854326"),29,true)
-			canvas.draw_circle(Vector2(-20,20),15,Color("edbb76"))
-			canvas.draw_circle(Vector2(-20,20),9,INK,false,2)
 		"Stick":
 			for width in [13,8]:
 				var color := INK if width==13 else Color("ac6836")
@@ -541,12 +477,10 @@ func draw_hotbar() -> void:
 			var pos := Vector2(size.x*.71,size.y*.18+i*37)
 			hud.draw_string_outline(title,pos,notice.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25,6,Color(0.12,.07,.02,alpha))
 			hud.draw_string(title,pos,notice.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25,Color(1.,.9,.63,alpha))
-	if show_collect and not visible:
-		var center := hud.size*.5
-		hud.draw_arc(center,5.,0,TAU,24,Color("fff6df99"),1.5,true)
-		var label := center+Vector2(-60,30)
-		hud.draw_string_outline(title,label,"(E) Collect",HORIZONTAL_ALIGNMENT_CENTER,120,17,3,Color("19171772"))
-		hud.draw_string(title,label,"(E) Collect",HORIZONTAL_ALIGNMENT_CENTER,120,17,Color("fff8e9ad"))
+	if nearby and not visible:
+		var prompt_box := Rect2(Vector2(size.x*.5-190,size.y-168),Vector2(380,46))
+		hud.draw_rect(prompt_box,Color("291b11eb"))
+		hud.draw_string(title,prompt_box.position+Vector2(0,31),"[E]   Pick up "+prompt,HORIZONTAL_ALIGNMENT_CENTER,380,23,Color("ffe1a5"))
 
 func _draw() -> void:
 	rng.seed = 418
@@ -563,9 +497,6 @@ func _draw() -> void:
 			draw_dashed_line(a+Vector2(5,y),Vector2(b.x-10,a.y+y),Color("fff4c599"),1.5,5)
 		draw_string(title,a+Vector2(0,38),TABS[i],HORIZONTAL_ALIGNMENT_CENTER,r.size.x-10,19 if i==PACK_TAB else 22,INK if i==2 else Color("fff0cb"))
 	parchment(o)
-	if page==CRAFT:
-		draw_recipes(o)
-		return
 	if page==MAP:
 		chart.draw(self,o,world)
 		return
@@ -613,16 +544,14 @@ func _draw() -> void:
 		draw_string(title,card.position+Vector2(0,222),"Click to return",HORIZONTAL_ALIGNMENT_CENTER,680,19,RED)
 
 func mode_box() -> Rect2:
-	return Rect2(origin()+Vector2(68,513),Vector2(174,48))
+	return Rect2(origin()+Vector2(68,513),Vector2(249,48))
 
 func card_rect(i: int) -> Rect2:
 	var pos := origin()+Vector2(68,129)
 	if i==Ship.NAMES.size():
-		return Rect2(pos+Vector2(550,384),Vector2(154,48))
+		return Rect2(pos+Vector2(504,384),Vector2(200,48))
 	if i==Ship.NET:
-		return Rect2(pos+Vector2(183,384),Vector2(184,48))
-	if i==Ship.TALL_MAST:
-		return Rect2(pos+Vector2(376,384),Vector2(165,48))
+		return Rect2(pos+Vector2(258,384),Vector2(237,48))
 	return Rect2(pos+Vector2(i%4*179,floori(i/4.)*192),Vector2(167,178))
 
 func materials() -> Dictionary:
@@ -639,9 +568,9 @@ func draw_plans(o: Vector2):
 	draw_string(title,strip.position+Vector2(15,29),"MATERIALS",HORIZONTAL_ALIGNMENT_LEFT,-1,19,INK)
 	var offset_x := 190.
 	for name in counts:
-		icon({"name":name},strip.position+Vector2(offset_x,22),self,.46)
-		draw_string(title,strip.position+Vector2(offset_x+26,29),"%s  ×  %d"%[name,counts[name]],HORIZONTAL_ALIGNMENT_LEFT,-1,17,INK)
-		offset_x+=132.
+		icon(ROCK if name=="Rock" else STICK,strip.position+Vector2(offset_x,22),self,.46)
+		draw_string(title,strip.position+Vector2(offset_x+26,29),"%s  ×  %d"%[name,counts[name]],HORIZONTAL_ALIGNMENT_LEFT,-1,21,INK)
+		offset_x+=210.
 	for i in Ship.NET:
 		var box := card_rect(i)
 		var lit := hovered==i
@@ -665,23 +594,16 @@ func draw_plans(o: Vector2):
 	var net := card_rect(Ship.NET)
 	draw_rect(net,Color("24636b") if hovered==Ship.NET else Color("193e49"))
 	for j in 5:
-		var offset := net.position+Vector2(10,8)
+		var offset := net.position+Vector2(14,8)
 		draw_line(offset+Vector2(j*8,0),offset+Vector2(j*8,32),Color("ecd39a"),1.5)
 		draw_line(offset+Vector2(0,j*8),offset+Vector2(32,j*8),Color("ecd39a"),1.5)
-	draw_string(title,net.position+Vector2(44,31),"Climbing net",HORIZONTAL_ALIGNMENT_CENTER,136,19,Color("fff0ce"))
-	var tall := card_rect(Ship.TALL_MAST)
-	draw_rect(tall,RED if hovered==Ship.TALL_MAST else Color("783423"))
-	var spar := tall.position+Vector2(26,6)
-	draw_line(spar,spar+Vector2(0,36),Color("ffdc92"),3)
-	draw_line(spar+Vector2(-15,4),spar+Vector2(15,4),Color("ffdc92"),2)
-	draw_colored_polygon(PackedVector2Array([spar+Vector2(-13,6),spar+Vector2(13,6),spar+Vector2(10,26),spar+Vector2(-10,26)]),Color("fff0ce"))
-	draw_string(title,tall.position+Vector2(43,31),"Tall mast",HORIZONTAL_ALIGNMENT_CENTER,115,21,Color("fff0ce"))
+	draw_string(title,net.position+Vector2(51,31),"Climbing net",HORIZONTAL_ALIGNMENT_CENTER,172,21,Color("fff0ce"))
 	var remove := card_rect(Ship.NAMES.size())
 	draw_rect(remove,RED if hovered==Ship.NAMES.size() else Color("663124"))
 	draw_string(title,remove.position+Vector2(0,32),"Remove piece",HORIZONTAL_ALIGNMENT_CENTER,remove.size.x,20,Color("fff0ce"))
 	var help := "Round the targeted deck and reuse its panels" if mode.has_point(pointer) else "Choose a plan to equip the mallet"
 	if hovered>=0:
-		help = ["Start on dry sand or extend a deck edge","Fit a single panel to an open edge","Support a deck above","Connect two decks","Guard an open edge","Catch wind to drive the ship","Steer and adjust sails","Add weight to the ship","Hang a net from a hull section","13.5 m mast   ·   2.25× sail area   ·   820 kg","Aim at a piece and click to remove it"][hovered]
+		help = ["Start on dry sand or extend a deck edge","Fit a single panel to an open edge","Support a deck above","Connect two decks","Guard an open edge","Catch wind to drive the ship","Steer and adjust sails","Add weight to the ship","Hang a net from a hull section","Aim at a piece and click to remove it"][hovered]
 	draw_rect(Rect2(o+Vector2(70,665),Vector2(700,42)),INK)
 	draw_string(title,o+Vector2(0,693),help if can_build else "Shipbuilding is available in solo play",HORIZONTAL_ALIGNMENT_CENTER,840,20,Color("ffecbf"))
 
@@ -714,46 +636,3 @@ func illustration(kind: int) -> Array:
 	for face in faces:
 		face[1] = Transform2D(0.,Vector2.ONE*scale_by,0.,-bounds.get_center()*scale_by)*face[1]
 	return faces
-
-static func cost(index: int) -> Dictionary:
-	return FLAG_COST if TOOLS[index].name=="Flag" else TOOL_COST
-
-func available_count(label: String) -> int:
-	var total := 0
-	for item in items+hotbar:
-		if item.get("name")==label:
-			total+=item.get("count",1)
-	return total
-
-func affordable(index: int) -> bool:
-	for label in cost(index):
-		if available_count(label)<cost(index)[label]:
-			return false
-	return true
-
-func recipe_box(index: int) -> Rect2:
-	return Rect2(origin()+Vector2(72+index%2*355,126+floori(index*.5)*219),Vector2(340,204))
-
-func draw_recipes(o: Vector2) -> void:
-	for i in TOOLS.size():
-		var box := recipe_box(i)
-		var p := box.position
-		var ready := affordable(i)
-		var lit := box.has_point(pointer)
-		draw_rect(box,Color("ffebb9") if lit else Color("efd59b"))
-		frame(box,RED if lit else INK,2)
-		icon(TOOLS[i],p+Vector2(57,65),self)
-		draw_string(title,p+Vector2(112,37),TOOLS[i].name,HORIZONTAL_ALIGNMENT_LEFT,-1,27,INK)
-		var y := 67
-		for label in cost(i):
-			var have := available_count(label)
-			var need: int = cost(i)[label]
-			draw_string(title,p+Vector2(112,y),"%s   %d / %d"%["Bottle" if label==BOTTLE.name else label,have,need],HORIZONTAL_ALIGNMENT_LEFT,-1,19,INK if have>=need else RED)
-			y+=26
-		draw_string(script_font,p+Vector2(0,131),TOOLS[i].description,HORIZONTAL_ALIGNMENT_CENTER,340,21,INK)
-		draw_rect(Rect2(p+Vector2(12,149),Vector2(316,43)),(RED if lit else Color("195560")) if ready else Color("80654a"))
-		draw_string(title,p+Vector2(0,178),"CRAFT" if ready else "Missing materials",HORIZONTAL_ALIGNMENT_CENTER,340,20,Color("ffedbc"))
-	var hint := "Equip in your hotbar, then left-click to use."
-	if not notices.is_empty() and notices[0].time>0.:
-		hint = notices[0].text
-	draw_string(script_font,o+Vector2(0,600),hint,HORIZONTAL_ALIGNMENT_CENTER,840,24,INK)

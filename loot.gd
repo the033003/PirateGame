@@ -12,18 +12,10 @@ var cells := {}
 var drops := {}
 var serial := 0
 var models := {}
-var islands := {}
-var held_model: Node3D
-var equipped := ""
-var swing := 0.
-var pending := false
-const Ensign = preload("res://ensign.gd")
-const Ship = preload("res://ship.gd")
 
 func _ready() -> void:
 	crew = get_parent()
 	bag = crew.inventory
-	bag.craft.connect(func(i): command(Bag.MAKE,i,""))
 	bag.transfer.connect(request)
 	bag.portion.connect(move_portion)
 	bag.sort_requested.connect(sort_pack)
@@ -33,46 +25,31 @@ func reset() -> void:
 		entry.model.queue_free()
 	ground.clear()
 	cells.clear()
-	islands.clear()
-	pending = false
 	collected.clear()
 	drops.clear()
 	packs.clear()
 	bag.reset()
 
-func populate(cell: Vector2i,land: Node3D,data,palms: MultiMesh,hardwood: MultiMesh) -> void:
-	var island := preload("res://harvest.gd").new()
-	island.setup(cell,land,data,palms,hardwood,collected)
-	islands[cell] = island
-	# Only the stick half of the old scatter remains. Stones come directly
-	# from the geological shells generated for this island.
-	var points: Array = data.pickups.slice(1,data.pickups.size(),2)
+func populate(cell: Vector2i,land: Node3D,data) -> void:
+	var points: Array = data.pickups.duplicate()
 	if cell==Vector2i.ZERO:
 		# The landing terrace is level and cleared of outcrops.
-		for offset in [Vector3.RIGHT,Vector3.FORWARD]:
+		for offset in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
 			points.push_front(data.spawn+offset*2.)
 	cells[cell] = []
-	for block in data.geology.loose:
-		var key := "%d:%d:stone:%d" % [cell.x,cell.y,block]
-		if collected.has(key):
-			continue
-		var surface: MeshInstance3D = crew.world.add_geology(land,data.geology.loose[block])
-		var pos: Vector3 = land.position+data.stones[block].origin
-		cells[cell].append(key)
-		ground[key] = {"item":Bag.ROCK,"model":surface,"pos":pos}
 	for i in points.size():
-		var key := "%d:%d:stick:%d" % [cell.x,cell.y,i]
+		var key := "%d:%d:%d" % [cell.x,cell.y,i]
 		if collected.has(key):
 			continue
 		var pos: Vector3 = land.position+points[i]
+		var item := Bag.ROCK if i%2==0 else Bag.STICK
 		cells[cell].append(key)
-		spawn_item(key,Bag.STICK,pos,pos)
+		spawn_item(key,item,pos,pos)
 
 func unload_cell(cell: Vector2i) -> void:
 	for key in cells.get(cell,[]):
 		remove_item(key)
 	cells.erase(cell)
-	islands.erase(cell)
 
 func welcome(id: int) -> void:
 	var pack := []
@@ -91,7 +68,7 @@ func sync_collected(generation: int, keys: Array) -> void:
 	if generation==crew.round_id:
 		for key in keys:
 			collected[key] = true
-			remove_item(key,false)
+			remove_item(key)
 
 func request(source: int,target: int) -> void:
 	command(source,target,"")
@@ -121,53 +98,7 @@ func move_for(id: int, source: int, target: int, key: String, amount := 0) -> vo
 	var pawn: Node3D = crew.me if id==1 else crew.remotes[id]
 	var pack: Array = bag.items+bag.hotbar if id==1 else packs[id]
 	var gain := {}
-	var bonus := {}
-	if source==Bag.MAKE:
-		if target<0 or target>=Bag.TOOLS.size():
-			return
-		gain = Bag.TOOLS[target]
-		var trial := pack.duplicate()
-		for label in Bag.cost(target):
-			var need: int = Bag.cost(target)[label]
-			for i in trial.size():
-				if trial[i].get("name")!=label:
-					continue
-				var n: int = trial[i].get("count",1)
-				var use := mini(need,n)
-				trial[i] = {} if n==use else counted(trial[i],n-use)
-				need-=use
-				if need==0:
-					break
-			if need>0:
-				return
-		if not store_item(trial,gain):
-			report_full(id)
-			return
-		pack.assign(trial)
-	elif source==Bag.HARVEST:
-		if target<0 or target>=Bag.BAR:
-			return
-		var entry := {}
-		for island in islands.values():
-			if island.keys.has(key):
-				entry = island.keys[key]
-				break
-		if entry.is_empty() or pack[Bag.PACK+target].get("name")!=("Axe" if entry.tree else "Pickaxe"):
-			return
-		if pawn.position.distance_to(entry.pos)>REACH+entry.get("radius",1.5)+1.:
-			return
-		gain = counted(Bag.WOOD,3) if entry.tree else counted(Bag.ROCK,3)
-		if entry.tree:
-			bonus = counted(Bag.STICK,3)
-		elif entry.ore:
-			bonus = counted(Bag.ORE,2)
-		var trial := pack.duplicate()
-		if not store_item(trial,gain) or (not bonus.is_empty() and not store_item(trial,bonus)):
-			report_full(id)
-			return
-		pack.assign(trial)
-		publish(key,{},Vector3.ZERO,Vector3.ZERO)
-	elif source==Bag.SORT:
+	if source==Bag.SORT:
 		organize(pack)
 	elif source==Bag.TAKE:
 		if not ground.has(key) or pawn.position.distance_to(ground[key].pos)>REACH:
@@ -214,9 +145,9 @@ func move_for(id: int, source: int, target: int, key: String, amount := 0) -> vo
 			return
 		pack[source] = remainder
 	if id==1:
-		update_pack(crew.round_id,pack,gain,bonus)
+		update_pack(crew.round_id,pack,gain)
 	else:
-		update_pack.rpc_id(id,crew.round_id,pack,gain,bonus)
+		update_pack.rpc_id(id,crew.round_id,pack,gain)
 
 func counted(item: Dictionary,count: int) -> Dictionary:
 	var result := item.duplicate()
@@ -268,10 +199,6 @@ func organize(pack: Array) -> void:
 
 @rpc("authority","call_remote","reliable")
 func full() -> void:
-	if bag.visible and bag.page==Bag.CRAFT:
-		bag.notify_player("Inventory full. Free a slot to craft this item.")
-		bag.queue_redraw()
-		return
 	bag.notify_player("Inventory full")
 
 @rpc("authority","call_remote","reliable")
@@ -280,14 +207,13 @@ func no_ground() -> void:
 		bag.show_text("Cannot drop here","Move closer to solid ground.")
 
 @rpc("authority","call_remote","reliable")
-func update_pack(generation: int, pack: Array,gain: Dictionary,bonus := {}) -> void:
+func update_pack(generation: int, pack: Array,gain: Dictionary) -> void:
 	if generation!=crew.round_id:
 		return
 	bag.items.assign(pack.slice(0,Bag.PACK))
 	bag.hotbar.assign(pack.slice(Bag.PACK))
-	for item in [gain,bonus]:
-		if not item.is_empty():
-			bag.notify_player("+%d %s" % [item.get("count",1),item.name])
+	if not gain.is_empty():
+		bag.notify_player("+%d %s" % [gain.get("count",1),gain.name])
 	bag.queue_redraw()
 	bag.hud.queue_redraw()
 
@@ -310,17 +236,12 @@ func update_ground(generation: int,key: String,item: Dictionary,pos: Vector3,sta
 		drops[key] = true
 		spawn_item(key,item,pos,start)
 
-func remove_item(key: String,animate := true) -> void:
-	for island in islands.values():
-		if island.keys.has(key):
-			island.remove(key,animate)
-			break
+func remove_item(key: String) -> void:
 	if ground.has(key):
 		ground[key].model.queue_free()
 		ground.erase(key)
 	if bag.nearby==key:
 		bag.nearby = ""
-		bag.show_collect = false
 		bag.hud.queue_redraw()
 
 func landing(pawn: Node3D) -> Vector3:
@@ -335,73 +256,7 @@ func landing(pawn: Node3D) -> Vector3:
 			return hit.position
 	return Vector3.INF
 
-func report_full(id: int):
-	if id==1:
-		full()
-	else:
-		full.rpc_id(id)
-
-func _unhandled_input(event: InputEvent):
-	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and can_work():
-		pending = true
-
-func can_work() -> bool:
-	var yard = crew.world.yard
-	return crew.world.spawned and not crew.panel.visible and not bag.visible and not yard.building and not yard.steering and not yard.climbing
-
-func update_tool(dt: float):
-	var camera := get_viewport().get_camera_3d()
-	if not camera:
-		return
-	var item := bag.hotbar[bag.selected]
-	var label: String = item.get("name","") if can_work() and item.get("category") in ["Tool","Flag"] else ""
-	if equipped!=label:
-		equipped = label
-		if held_model:
-			held_model.queue_free()
-			held_model = null
-		if label:
-			held_model = model_for(item)
-			camera.add_child(held_model)
-			held_model.scale = Vector3.ONE*.65
-	swing = maxf(0.,swing-dt)
-	if pending and label and swing==0.:
-		swing = .42
-		strike(camera,label)
-	pending = false
-	if held_model:
-		var arc := sin(swing*PI/.42)
-		held_model.position = Vector3(.31-.15*arc,-.34,-.55)
-		held_model.rotation = Vector3(-.28-arc*1.25,.55,-.22)
-
-func strike(camera: Camera3D,label: String):
-	if label=="Shovel":
-		bag.notify_player("Digging is not available yet")
-		return
-	var start := camera.global_position
-	var end := start-camera.global_basis.z*REACH
-	var hit := camera.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(start,end,1,[crew.me.get_rid()]))
-	if not hit.is_empty():
-		end = hit.position
-	if label=="Flag":
-		var boat: Ship = crew.world.yard.boat
-		if not boat or hit.get("collider")!=boat or crew.role==crew.CLIENT:
-			return
-		var owner_node := boat.shape_owner_get_owner(boat.shape_find_owner(hit.shape))
-		for part in boat.pieces:
-			if part.kind in Ship.MASTS and owner_node in part.nodes and Ensign.hoist(part.nodes[0],Ship.mast_scale(part.kind)):
-				bag.hotbar[bag.selected] = {}
-				bag.hud.queue_redraw()
-				return
-		return
-	for island in islands.values():
-		var entry: Dictionary = island.aimed_tree(start,end) if label=="Axe" else (island.struck(hit) if not hit.is_empty() else {})
-		if not entry.is_empty():
-			command(Bag.HARVEST,bag.selected,entry.key)
-			return
-
 func _physics_process(_dt: float) -> void:
-	update_tool(_dt)
 	bag.hud.visible = crew.world.spawned and not crew.panel.visible and not bag.visible
 	refresh_nearby()
 
@@ -413,15 +268,13 @@ func refresh_nearby() -> void:
 		if distance<limit:
 			nearest = key
 			limit = distance
-	bag.nearby = nearest
-	var yard = crew.world.yard
-	var show_prompt: bool = not nearest.is_empty() and not yard.wheel and not yard.steering and not yard.building
-	if bag.show_collect!=show_prompt:
-		bag.show_collect = show_prompt
+	if bag.nearby!=nearest:
+		bag.nearby = nearest
+		bag.prompt = ground[nearest].item.name if nearest else ""
 		bag.hud.queue_redraw()
 
 
-func model_for(item: Dictionary) -> Node3D:
+func spawn_item(key: String,item: Dictionary,pos: Vector3,start: Vector3) -> void:
 	if not models.has(item.name):
 		models[item.name] = build_model(item)
 	var model := Node3D.new()
@@ -432,10 +285,6 @@ func model_for(item: Dictionary) -> Node3D:
 		visual.rotation.z = part[2]
 		visual.visibility_range_end = 72.
 		model.add_child(visual)
-	return model
-
-func spawn_item(key: String,item: Dictionary,pos: Vector3,start: Vector3) -> void:
-	var model := model_for(item)
 	model.rotation.y = float(hash(key)%628)*.01
 	add_child(model)
 	model.position = start
@@ -447,40 +296,13 @@ func spawn_item(key: String,item: Dictionary,pos: Vector3,start: Vector3) -> voi
 func build_model(item: Dictionary) -> Array:
 	var parts := []
 	match item.name:
-		"Pickaxe","Shovel","Axe","Flag":
-			parts.append(segment(.72,.027,.023,"894920",Vector3(0,.38,0),0.))
-			if item.name=="Flag":
-				var cloth := PlaneMesh.new()
-				cloth.orientation = PlaneMesh.FACE_Z
-				cloth.size = Vector2(.53,.30)
-				var print_mat := StandardMaterial3D.new()
-				print_mat.albedo_texture = Ensign.print_texture()
-				print_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-				cloth.material = print_mat
-				parts.append([cloth,Vector3(-.265,.57,0),0.])
-			elif item.name=="Pickaxe":
-				for side in [-1,1]:
-					parts.append(segment(.27,.058,.005,"71848b",Vector3(side*.12,.625,0),-side*1.83))
-			else:
-				var blade := BoxMesh.new()
-				blade.material = finish("88969a")
-				if item.name=="Shovel":
-					blade.size = Vector3(.22,.26,.045)
-					parts.append([blade,Vector3(0,.76,0),0.])
-				else:
-					blade.size = Vector3(.26,.155,.07)
-					parts.append([blade,Vector3(-.072,.66,0),.17])
-					parts.append(segment(.213,.056,.047,"bec9cb",Vector3(-.195,.64,0),.17))
-		"Wood":
-			parts.append(segment(.68,.128,.112,"693419",Vector3(0,.13,0),PI*.5))
-			parts.append(segment(.69,.105,.098,"d09a5b",Vector3(0,.13,0),PI*.5))
-		"Rock","Ore":
+		"Rock":
 			var stone := SphereMesh.new()
 			stone.radial_segments = 7
 			stone.rings = 3
 			stone.radius = .165
 			stone.height = .207
-			stone.material = finish("78736b" if item.name=="Rock" else "c07721")
+			stone.material = finish("78736b")
 			parts.append([stone,Vector3(0,.067,0),.13])
 		"Stick":
 			parts.append(segment(.71,.035,.022,"774325",Vector3(0,.04,0),PI*.5))

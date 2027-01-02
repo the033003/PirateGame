@@ -1,7 +1,7 @@
 extends RigidBody3D
 
-enum { FLOOR, HULL, POST, STAIRS, RAIL, MAST, WHEEL, LOAD, NET, TALL_MAST }
-const NAMES := ["Deck","Hull","Post","Stairs","Rail","Mast","Wheel","Cargo","Climbing net","Tall mast"]
+enum { FLOOR, HULL, POST, STAIRS, RAIL, MAST, WHEEL, LOAD, NET }
+const NAMES := ["Deck","Hull","Post","Stairs","Rail","Mast","Wheel","Cargo","Climbing net"]
 const Hull = preload("res://hull.gd")
 const STEP := Vector3(Hull.PITCH,Hull.DECK_HEIGHT,Hull.PITCH)
 const POST_HEIGHT := Hull.DECK_HEIGHT-.4
@@ -16,12 +16,7 @@ const LIGHT := Color("c5854a")
 const DARK := Color("53291b")
 const GOLD := Color("e2ab48")
 const BLUE := Color("185164")
-const MASS := [480,185,70,165,65,410,100,1500,25,820]
-const MASTS := [MAST,TALL_MAST]
-const TALL_SCALE := 1.5
-
-static func mast_scale(kind: int) -> float:
-	return TALL_SCALE if kind==TALL_MAST else 1.
+const MASS := [480,185,70,165,65,410,100,1500,25]
 
 # Pieces are appended in support order. Undo therefore never orphans a child.
 var pieces := []
@@ -48,7 +43,7 @@ var throttle := 0.0:
 func trim_canvas(panel: MeshInstance3D):
 	panel.scale.y = lerpf(.065,1.,throttle)
 	panel.scale.z = lerpf(.23,1.,throttle)
-	panel.position.y = panel.get_meta("yard_height")*(1.-panel.scale.y)
+	panel.position.y = 8.*(1.-panel.scale.y)
 
 var rudder := 0.0
 var sealed := false
@@ -64,19 +59,6 @@ var layers := {}
 var forms := {}
 var geometry_dirty := false
 var nets := {}
-
-# Record the transom in world space so a turn doesn't rotate old foam.
-const WAKE_SAMPLES := 16
-var transom := Vector3.ZERO
-var half_beam := 0.
-var wake_lifetime := 0.
-var wake_history := PackedVector4Array()
-var wake_clock := 0.
-var wake_active := false
-var water_contact := 0.
-var spray := []
-var spray_power := 0.
-var spray_shape := []
 
 func outline(level := 0) -> Hull:
 	if not forms.has(level):
@@ -228,9 +210,6 @@ func supported(cell: Vector3i) -> bool:
 			return true
 	return false
 
-static func mast_clearance(kind: int) -> int:
-	return floori((9.*mast_scale(kind)+.4)/STEP.y)
-
 func allows(cell: Vector3i,kind: int,side: int) -> bool:
 	if kind==FLOOR:
 		if layers.has(cell.y):
@@ -240,10 +219,9 @@ func allows(cell: Vector3i,kind: int,side: int) -> bool:
 		for d in 4:
 			if edges.has(key(cell+DIR[d],(d+2)%4)):
 				return false
-		for n in range(1,mast_clearance(TALL_MAST)+1):
+		for n in range(1,5):
 			var lower := cell+Vector3i.DOWN*n
-			var fitting: int = fittings.get(lower,-1)
-			if (fitting in MASTS and n<=mast_clearance(fitting)) or (n==1 and fitting==STAIRS):
+			if fittings.get(lower)==MAST or (n==1 and fittings.get(lower)==STAIRS):
 				return false
 		return true
 	if not decks.has(cell):
@@ -258,8 +236,8 @@ func allows(cell: Vector3i,kind: int,side: int) -> bool:
 		return not decks.has(cell+DIR[side]) and not edges.has(key(cell,side))
 	if fittings.has(cell):
 		return false
-	if kind in MASTS:
-		for n in range(1,mast_clearance(kind)+1):
+	if kind==MAST:
+		for n in range(1,5):
 			if decks.has(cell+Vector3i.UP*n):
 				return false
 	if kind==STAIRS:
@@ -308,7 +286,7 @@ static func parts(kind: int) -> Array:
 				list.append([Vector3(0,STEP.y*(i+1)/steps-.08,z),Vector3(1.7,.16,tread+.004),LIGHT.darkened(.09*(i%2))])
 			var center := Vector3(0,STEP.y*.5-.06,(RUN-STEP.z)*.5)
 			list.append([center,Vector3(1.7,.12,Vector2(RUN,STEP.y).length()),null,false,atan2(STEP.y,RUN)])
-		MAST, TALL_MAST:
+		MAST:
 			list.append([Vector3(0,4.5,0),Vector3(.32,9,.32),DARK,true])
 			for y in [.3,2.6,8.5]:
 				list.append([Vector3(0,y,0),Vector3(.4,.2,.4),GOLD])
@@ -316,10 +294,6 @@ static func parts(kind: int) -> Array:
 			for i in 16:
 				var t := (i+.5)/16.
 				list.append([Vector3(0,8-5*t,-.15-.8*sin(t*PI)),Vector3(7-1.2*t,.34,.06),Color("a33326") if i in [0,15] else Color("ffecbf"),false,atan(.8*PI*cos(t*PI)/5)])
-			if kind==TALL_MAST:
-				for item in list:
-					item[0] *= TALL_SCALE
-					item[1] *= TALL_SCALE
 		WHEEL:
 			list.append([Vector3(0,.62,0),Vector3(.32,1.24,.32),WOOD,true])
 			for i in 8:
@@ -327,13 +301,6 @@ static func parts(kind: int) -> Array:
 				list.append([Vector3(.52*sin(a),1.22+.52*cos(a),.22),Vector3(.45,.09,.1),GOLD,false,0.,-a])
 				list.append([Vector3(.35*sin(a),1.22+.35*cos(a),.22),Vector3(.065,.78,.08),DARK,false,0.,-a])
 		NET:
-			# Local +Z faces outboard. Carry the top of the net back across
-			# the cap rail and lash it down the inner face, including preview.
-			list.append([Vector3(0,0,0),Vector3(1.48,.076,.08),WOOD])
-			for x in [-.66,0.,.66]:
-				list.append([Vector3(x,0,-.205),Vector3(.066,.065,.46),DARK])
-				list.append([Vector3(x,-.09,-.41),Vector3(.066,.23,.066),DARK])
-				list.append([Vector3(x,-.01,0),Vector3(.095,.115,.11),GOLD])
 			for i in 7:
 				list.append([Vector3((i-3)*.22,-1.5,0),Vector3(.036,3.,.045),DARK])
 			for i in 13:
@@ -350,7 +317,7 @@ static func model(kind: int,preview := false,cloth := false) -> MeshInstance3D:
 	for item in parts(kind):
 		if item[2]==null:
 			continue
-		if kind in MASTS and not preview and (item[1].z<.1*mast_scale(kind))!=cloth:
+		if kind==MAST and not preview and (item[1].z<.1)!=cloth:
 			continue
 		var box := BoxMesh.new()
 		box.size = item[1]
@@ -373,14 +340,13 @@ static func model(kind: int,preview := false,cloth := false) -> MeshInstance3D:
 
 func install(cell: Vector3i,kind: int,side: int,update := true):
 	var visual := model(kind)
-	if kind in MASTS:
+	if kind==MAST:
 		var panel := model(kind,false,true)
-		panel.set_meta("yard_height",8.*mast_scale(kind))
 		visual.add_child(panel)
 		canvas_panels.append(panel)
 		trim_canvas(panel)
 	visual.position = point(cell)
-	visual.rotation.y = 0. if kind in MASTS else side*PI/2
+	visual.rotation.y = 0. if kind==MAST else side*PI/2
 	add_child(visual)
 	var nodes := [visual]
 	for item in parts(kind):
@@ -393,7 +359,7 @@ func install(cell: Vector3i,kind: int,side: int,update := true):
 		shape.transform = visual.transform*Transform3D(Basis(Vector3.RIGHT,item[4] if item.size()>4 else 0.),item[0])
 		add_child(shape)
 		nodes.append(shape)
-	if kind in MASTS:
+	if kind==MAST:
 		visual.rotation.y = sail_angle
 	if kind==FLOOR:
 		forms.erase(cell.y)
@@ -412,7 +378,7 @@ func remove_piece(index: int,update := true):
 		forms.erase(part.cell.y)
 	if part.kind==HULL and layers.has(part.cell.y):
 		geometry_dirty = true
-	if part.kind in MASTS:
+	if part.kind==MAST:
 		canvas_panels.erase(part.nodes[0].get_child(0))
 	for node in part.nodes:
 		remove_child(node)
@@ -430,8 +396,6 @@ func refresh():
 	load_moment = Vector3.ZERO
 	weight = 0
 	sails = 0
-	var sail_area := 0.
-	var rig_mass := 0.
 	for part in pieces:
 		var cell: Vector3i = part.cell
 		var p := point(cell)
@@ -445,11 +409,9 @@ func refresh():
 			p += Vector3(DIR[part.side])*1.2+Vector3.UP*.5
 		else:
 			fittings[cell] = part.kind
-			p.y += 4.*mast_scale(part.kind) if part.kind in MASTS else .65
-			if part.kind in MASTS:
+			p.y += 4 if part.kind==MAST else .65
+			if part.kind==MAST:
 				sails += 1
-				sail_area += pow(mast_scale(part.kind),2.)
-				rig_mass += MASS[part.kind]
 		weight += MASS[part.kind]
 		load_moment += p*MASS[part.kind]
 	sealed = true
@@ -471,11 +433,11 @@ func refresh():
 	if form:
 		var masts := []
 		for panel in canvas_panels:
-			masts.append({"foot":panel.get_parent().position,"scale":panel.get_meta("yard_height")/8.})
+			masts.append(panel.get_parent().position)
 		if masts!=last_masts:
 			last_masts = masts.duplicate()
 			var top_level: int = layers.keys().max()
-			stays.mesh = null if masts.is_empty() else outline(top_level).standing_rigging(masts,form.bowsprit_tip)
+			stays.mesh = null if masts.is_empty() else outline(top_level).standing_rigging(masts,top_level)
 		probes.clear()
 		for sample in form.samples:
 			probes.append(sample[0])
@@ -484,164 +446,16 @@ func refresh():
 		load_moment += form.centroid*Vector3(1,.65,1)*ballast
 		weight += ballast
 	mass = weight
-	measure_waterline()
 	# A mast always adds speed. Its weight still affects draft and balance.
-	var hull_tonnes := (weight-rig_mass)/1000.
+	var hull_tonnes := (weight-sails*MASS[MAST])/1000.
 	var size_factor := .7+.4/(1.+hull_tonnes/12.)
-	cruise_speed = (BASE_SPEED+STACK_BONUS*log(sail_area))*size_factor if sails>0 else 0.
+	cruise_speed = (BASE_SPEED+STACK_BONUS*log(float(sails)))*size_factor if sails>0 else 0.
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = load_moment/weight
-
-func measure_waterline() -> void:
-	var bounds := Rect2()
-	if form:
-		for station in form.sections:
-			var port := Vector2(station.mid-station.half,station.z)
-			var starboard := Vector2(station.mid+station.half,station.z)
-			if bounds.size==Vector2.ZERO:
-				bounds.position = port
-			bounds = bounds.expand(port).expand(starboard)
-		var aft: Dictionary = form.sections.back()
-		transom = Vector3(aft.mid,0,aft.z)
-		half_beam = aft.half
-	else:
-		var stern := Rect2()
-		var bow := Rect2()
-		for cell in decks:
-			if cell.y!=0:
-				continue
-			var tile := Rect2(Vector2(cell.x,cell.z)*STEP.x-Vector2.ONE*STEP.x*.5,Vector2.ONE*STEP.x)
-			if not bow.has_area() or tile.position.y<bow.position.y:
-				bow = tile
-			elif tile.position.y==bow.position.y:
-				bow = bow.merge(tile)
-			bounds = bounds.merge(tile) if bounds.has_area() else tile
-			if not stern.has_area() or tile.end.y>stern.end.y:
-				stern = tile
-			elif tile.end.y==stern.end.y:
-				stern = stern.merge(tile)
-		transom = Vector3(stern.get_center().x,0,bounds.end.y)
-		half_beam = stern.size.x*.5
-		prepare_spray(bow)
-	if form:
-		prepare_spray(bounds)
-	wake_lifetime = clampf(2.6+bounds.size.y*.095+bounds.size.x*.075,3.,8.)
-
-func prepare_spray(bow: Rect2):
-	if spray_shape==[bow,form]:
-		return
-	spray_shape = [bow,form]
-	for jet in spray:
-		jet.queue_free()
-	spray.clear()
-	if not bow.has_area():
-		return
-	var foam := GradientTexture2D.new()
-	foam.fill = GradientTexture2D.FILL_RADIAL
-	foam.fill_from = Vector2(.5,.5)
-	foam.fill_to = Vector2(1.,.5)
-	foam.gradient = Gradient.new()
-	foam.gradient.colors = PackedColorArray([Color("edffffed"),Color("abedff00")])
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = foam
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.vertex_color_use_as_albedo = true
-	mat.billboard_keep_scale = true
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var drop := QuadMesh.new()
-	drop.material = mat
-	for side in [-1,1]:
-		for i in 6:
-			var t := i/5.
-			var point_local := Vector3(bow.get_center().x+side*bow.size.x*.5*t,0,bow.position.y-.08)
-			if form:
-				var section: Dictionary = form.sections[roundi(t*minf(form.sections.size()*.36,13.))]
-				point_local = Vector3(section.mid+side*(section.half+.08),0,section.z)
-			var jet := CPUParticles3D.new()
-			jet.emitting = false
-			jet.mesh = drop
-			jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			jet.amount = 75
-			jet.lifetime = .79
-			jet.randomness = .48
-			jet.spread = 26.
-			jet.gravity = Vector3.DOWN*12.
-			jet.local_coords = false
-			jet.color_ramp = Gradient.new()
-			jet.color_ramp.colors = PackedColorArray([Color.WHITE,Color(1,1,1,0)])
-			jet.set_meta("origin",point_local)
-			jet.set_meta("fan",Vector3(side*(2.9-t),5.55-1.7*t,-.65))
-			add_child(jet)
-			spray.append(jet)
-
-func update_spray(speed: float):
-	spray_power = smoothstep(2.8,4.6,speed)*smoothstep(0.,.35,water_contact) if not freeze else 0.
-	var growth := spray_power*(1.+.32*smoothstep(4.6,16.,speed))
-	for jet in spray:
-		jet.emitting = growth>.01
-		if not jet.emitting:
-			continue
-		var p := to_global(jet.get_meta("origin"))
-		p.y = ocean.get_wave_height(Vector2(p.x,p.z))+.06
-		jet.global_position = p
-		var launch: Vector3 = global_basis*jet.get_meta("fan")*growth+linear_velocity*.47
-		jet.direction = launch.normalized()
-		jet.initial_velocity_min = launch.length()*.52
-		jet.initial_velocity_max = launch.length()
-		jet.scale_amount_min = .055*growth
-		jet.scale_amount_max = .34*growth
-
-func update_wake(dt: float) -> void:
-	if not ocean or not ocean.has_method("_get_shader_material"):
-		return
-	var speed := maxf(0.,-linear_velocity.dot(global_basis.z))
-	update_spray(speed)
-	var power := smoothstep(.4,6.,speed)*smoothstep(0.,.35,water_contact) if not freeze else 0.
-	if power==0. and not wake_active:
-		return
-	var mat: ShaderMaterial = ocean._get_shader_material()
-	var p := to_global(transom)
-	var head := Vector4(p.x,p.z,half_beam,power)
-	var interval := wake_lifetime/(WAKE_SAMPLES-1)
-	var last := wake_history[0] if not wake_history.is_empty() else head
-	if not wake_active or Vector2(last.x-p.x,last.y-p.z).length()>maxf(12.,speed*(interval+dt)*2.):
-		wake_history.resize(WAKE_SAMPLES-1)
-		wake_history.fill(head)
-		wake_clock = 0.
-	wake_clock+=dt
-	if wake_clock>=interval:
-		wake_clock = fmod(wake_clock,interval)
-		wake_history.insert(0,head)
-		wake_history.resize(WAKE_SAMPLES-1)
-	var trail := PackedVector4Array([head])
-	var bounds := Rect2(Vector2(p.x,p.z),Vector2.ZERO)
-	var spread := half_beam
-	var previous := head
-	var length := 0.
-	wake_active = power>0.
-	for sample in wake_history:
-		length+=Vector2(sample.x-previous.x,sample.y-previous.y).length()
-		var width := sample.z+length*.21
-		spread = maxf(spread,width)
-		var age := (trail.size()-1+wake_clock/interval)/(WAKE_SAMPLES-1.)
-		var intensity := sample.w*(1.-smoothstep(.05,1.,age))
-		wake_active = wake_active or intensity>.001
-		trail.append(Vector4(sample.x,sample.y,width,intensity))
-		bounds = bounds.expand(Vector2(sample.x,sample.y))
-		previous = sample
-	if not wake_active:
-		mat.set_shader_parameter("wake_bounds",Vector4.ZERO)
-		return
-	bounds = bounds.grow(spread*1.5+2.)
-	mat.set_shader_parameter("wake_bounds",Vector4(bounds.position.x,bounds.position.y,bounds.end.x,bounds.end.y))
-	mat.set_shader_parameter("stern_trail",trail)
 
 func _exit_tree():
 	if is_instance_valid(ocean) and ocean is Node and ocean.is_inside_tree():
 		clear_waterline()
-		if wake_active:
-			ocean._get_shader_material().set_shader_parameter("wake_bounds",Vector4.ZERO)
 
 func clear_waterline():
 	if ocean and ocean.has_method("_get_shader_material"):
@@ -650,7 +464,6 @@ func clear_waterline():
 			mat.set_shader_parameter("hull_limits",Vector2.ZERO)
 
 func _process(dt: float):
-	update_wake(dt)
 	if form and ocean.has_method("_get_shader_material"):
 		var mat: ShaderMaterial = ocean._get_shader_material()
 		mat.set_shader_parameter("world_to_hull",global_transform.affine_inverse())
@@ -698,7 +511,6 @@ func _physics_process(_dt):
 	var error := throttle*cruise_speed-linear_velocity.dot(forward)
 	var acceleration := error*(.64 if error>0. else .38)
 	var water := float(wet)/probes.size()
-	water_contact = water
 	apply_central_force((forward*acceleration-right*linear_velocity.dot(right)*2.)*mass*water)
 	apply_torque(Vector3.UP*rudder*mass*water*minf(absf(linear_velocity.dot(forward))+.3,2)*sqrt(probes.size()))
 
@@ -746,7 +558,7 @@ func removal_block(index: int) -> String:
 
 func mount_for(part: Dictionary,hit: Vector3) -> Array:
 	var normal := Vector3(DIR[part.side])
-	var anchor := point(part.cell)+normal*1.36+Vector3.UP*1.53
+	var anchor := point(part.cell)+normal*1.32+Vector3.UP*1.53
 	if layers.has(part.cell.y):
 		var id := key(part.cell,part.side)
 		var best := INF
@@ -758,7 +570,7 @@ func mount_for(part: Dictionary,hit: Vector3) -> Array:
 				var tangent: Vector3 = (segment[1]-segment[0]).normalized()
 				var dir := tangent.cross(Vector3.UP).normalized()
 				normal = dir if dir.dot(Vector3(DIR[part.side]))>=0 else -dir
-				anchor = p+normal*.22+Vector3.UP*.03
+				anchor = p+normal*.22
 	return [anchor,normal]
 
 func net_pose(anchor: Vector3,normal: Vector3,drop: float) -> Transform3D:

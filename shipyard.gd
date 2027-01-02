@@ -539,7 +539,7 @@ func aim():
 					break
 		if not found:
 			return
-		if tool in [Ship.FLOOR,Ship.MAST,Ship.TALL_MAST,Ship.WHEEL]:
+		if tool in [Ship.FLOOR,Ship.MAST,Ship.WHEEL]:
 			snap = 0
 		ghost.global_transform = boat.global_transform*Transform3D(Basis(Vector3.UP,snap*PI/2),Ship.point(cell))
 		permitted = boat.allows(cell,tool,snap)
@@ -693,7 +693,7 @@ func _physics_process(dt):
 			boat.throttle = clampf(boat.throttle+dt*Input.get_axis("move_back","move_forward")*.4,0,1)
 			boat.rudder = Input.get_axis("move_right","move_left")
 			var knots := Vector2(boat.linear_velocity.x,boat.linear_velocity.z).length()*1.94384
-			hud.text = "%.1f kn      /      %d%% sail      /      (E)  Leave wheel" % [knots,roundi(boat.throttle*100)]
+			hud.text = "%.1f kn      /      %d%% sail      /      E  Leave wheel" % [knots,roundi(boat.throttle*100)]
 			hud.show()
 		return
 	if not enabled:
@@ -743,7 +743,7 @@ func _physics_process(dt):
 			hud.text = Ship.NAMES[tool]+"    /    "+hint
 		hud.show()
 	elif wheel:
-		hud.text = "(E)   Take the wheel"
+		hud.text = "E   Take the wheel"
 		hud.show()
 	elif can_push:
 		hud.text = "G   Push"

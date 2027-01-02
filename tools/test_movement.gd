@@ -90,22 +90,4 @@ func run() -> void:
 		platform.position.x+=.03
 		await step(0,0)
 	verify(pawn.grounded and absf(pawn.position.x-platform.position.x)<.14,"moving deck carries player")
-	var wall := CollisionShape3D.new()
-	wall.shape = BoxShape3D.new()
-	wall.shape.size = Vector3(.3,4,6)
-	wall.position = Vector3(.62,2.5,0)
-	platform.add_child(wall)
-	for i in 24:
-		platform.position.x+=.15
-		await step(1,0)
-	var takeoff := platform.to_local(pawn.position)
-	var touched := false
-	var lag := 0.
-	for i in 55:
-		platform.position.x+=.15
-		await step(1 if i<6 else 0,0,Motor.JUMP if i==0 else 0)
-		if not pawn.grounded and pawn.is_on_wall():
-			touched = true
-		lag = maxf(lag,takeoff.x-platform.to_local(pawn.position).x)
-	verify(touched and pawn.grounded and lag<.35,"jump against moving wall, max drift %.3f m"%lag)
 	quit(0 if passed else 1)

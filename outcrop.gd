@@ -6,41 +6,12 @@ var normals := PackedVector3Array()
 var colors := PackedColorArray()
 var indices := PackedInt32Array()
 var blocks := PackedInt32Array()
-const SMALL_RADIUS := .35
-var loose := {}
-var ranges := {}
-var ore := {}
-var fixed_indices := PackedInt32Array()
 var rng := RandomNumberGenerator.new()
 
 func build(placements: Array[Transform3D], heights: PackedFloat32Array, width: int, step: float, key: int) -> void:
 	rng.seed = key ^ 64236
-	for i in placements.size():
-		var placement := placements[i]
-		var first := indices.size()
+	for placement in placements:
 		add_block(placement,heights,width,step)
-		# Preserve the original RNG sequence and exact shell geometry. Only
-		# hand-sized blocks get independent render and collision lifetimes.
-		var extent := placement.basis.get_scale().abs()
-		if maxf(extent.x,maxf(extent.y,extent.z))<=SMALL_RADIUS:
-			var start := blocks[i]
-			var faces := indices.slice(first)
-			for j in faces.size():
-				faces[j]-=start
-			var shell := []
-			shell.resize(Mesh.ARRAY_MAX)
-			shell[Mesh.ARRAY_VERTEX] = vertices.slice(start)
-			shell[Mesh.ARRAY_NORMAL] = normals.slice(start)
-			shell[Mesh.ARRAY_COLOR] = colors.slice(start)
-			shell[Mesh.ARRAY_INDEX] = faces
-			loose[i] = shell
-		else:
-			ranges[i] = Vector2i(fixed_indices.size(),indices.size()-first)
-			if i%4==0:
-				ore[i] = true
-				for j in range(blocks[i],colors.size()):
-					colors[j].b = 1.
-			fixed_indices.append_array(indices.slice(first))
 
 func add_block(frame: Transform3D, heights: PackedFloat32Array, width: int, step: float) -> void:
 	var center := frame.origin
@@ -135,5 +106,5 @@ func mesh_arrays() -> Array:
 	result[Mesh.ARRAY_VERTEX] = vertices
 	result[Mesh.ARRAY_NORMAL] = normals
 	result[Mesh.ARRAY_COLOR] = colors
-	result[Mesh.ARRAY_INDEX] = fixed_indices
+	result[Mesh.ARRAY_INDEX] = indices
 	return result
