@@ -117,9 +117,32 @@ func run() -> void:
 	var loot = world.crew.loot
 	ok = ok and not bag.visible and bag.items[0]==bag.BOTTLE and loot.drops.is_empty()
 	print("Drop and retrieve ",ok)
-	for i in 4:
+	for i in 2:
 		await physics_frame
 		key(KEY_E)
+	# Collect actual geology blocks at their island positions, not test
+	# meshes placed around the landing. Both the mesh and body must go.
+	var pawn = world.crew.me
+	var home: Vector3 = pawn.position
+	var gathered := 0
+	for id in loot.cells[Vector2i.ZERO]:
+		if not loot.ground.has(id) or not id.contains(":stone:"):
+			continue
+		var stone = loot.ground[id]
+		if stone.pos.y<.1:
+			continue
+		var surface = stone.model
+		var collider = surface.get_node("RockCollision")
+		pawn.teleport_to(stone.pos+Vector3.UP*.52)
+		loot.refresh_nearby()
+		key(KEY_E)
+		await physics_frame
+		ok = ok and not is_instance_valid(surface) and not is_instance_valid(collider)
+		gathered+=1
+		if gathered==2:
+			break
+	pawn.teleport_to(home)
+	print("Generated rock collection ",gathered," ",ok)
 	ok = ok and loot.collected.size()==4 and bag.notices.size()==4
 	if DisplayServer.get_name()!="headless":
 		await RenderingServer.frame_post_draw
@@ -148,6 +171,9 @@ func run() -> void:
 	mouse(bag.slot(1).get_center(),1)
 	mouse(Vector2(10,10),0)
 	ok = ok and bag.items[1].is_empty() and loot.drops.size()==1
+	if not loot.drops.is_empty():
+		var dropped = loot.ground[loot.drops.keys()[0]]
+		ok = ok and dropped.item.name=="Rock" and dropped.model.get_child(0).mesh is SphereMesh
 	key(KEY_TAB)
 	for frame in 30:
 		await physics_frame
@@ -182,16 +208,47 @@ func run() -> void:
 	key(KEY_TAB)
 	key(KEY_TAB)
 	ok = ok and bag.visible and bag.page==bag.BUILD
+	key(KEY_TAB)
+	key(KEY_M)
+	ok = ok and bag.visible and bag.page==bag.MAP
+	key(KEY_M)
+	key(KEY_TAB)
+	ok = ok and bag.visible and bag.page==bag.BUILD
 	tap(bag.ribbon(bag.MAP).get_center())
 	var chart = bag.chart
 	var mark: Vector2 = chart.bounds(bag.origin()).get_center()+Vector2(83,71)
 	tap(mark,MOUSE_BUTTON_RIGHT)
+	ok = ok and chart.menu_open and not chart.waypoint.is_finite()
+	tap(chart.menu_row(0).get_center())
 	ok = ok and chart.waypoint.is_finite() and not chart.tiles.is_empty()
+	for i in chart.ICONS.size():
+		var spot: Vector2 = mark+Vector2(61*i-220,-134+i%2*55)
+		tap(spot,MOUSE_BUTTON_RIGHT)
+		tap(chart.menu_row(1).get_center())
+		tap(chart.icon_box(i).get_center())
+	ok = ok and chart.markers.size()==chart.ICONS.size()
 	await preview("chart")
+	var other: Vector2 = mark+Vector2(113,45)
+	tap(other,MOUSE_BUTTON_RIGHT)
+	tap(chart.menu_row(0).get_center())
+	var rect: Rect2 = chart.bounds(bag.origin())
+	ok = ok and chart.screen(chart.waypoint,rect).distance_to(other)<1.
+	chart.pan = Vector2(-250,0)
+	var edge: Vector2 = chart.arrow_position(rect,chart.screen(chart.waypoint,rect))
+	ok = ok and is_equal_approx(edge.x,rect.end.x-17.)
+	await preview("waypoint-edge")
+	chart.pan = Vector2.ZERO
+	tap(mark+Vector2(-220,-134),MOUSE_BUTTON_RIGHT)
+	tap(chart.menu_row(1).get_center())
+	ok = ok and chart.markers.size()==chart.ICONS.size()-1
+	tap(mark,MOUSE_BUTTON_RIGHT)
+	await preview("chart-menu")
+	key(KEY_ESCAPE)
 	key(KEY_TAB)
 	key(KEY_TAB)
 	ok = ok and bag.visible and bag.page==bag.MAP
-	tap(mark,MOUSE_BUTTON_RIGHT)
+	tap(other,MOUSE_BUTTON_RIGHT)
+	tap(chart.menu_row(0).get_center())
 	ok = ok and not chart.waypoint.is_finite()
 	var zoom_before: int = chart.level
 	var hotbar_before: int = bag.selected

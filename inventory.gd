@@ -8,6 +8,7 @@ const BUILD := 3
 const MAP := 1
 const PACK_TAB := 4
 var page := PACK_TAB
+var return_page := -1
 var world: Node
 var chart := preload("res://chart.gd").new()
 var held := 0
@@ -47,7 +48,7 @@ var items: Array[Dictionary] = []
 var hotbar: Array[Dictionary] = []
 var selected := 0
 var nearby := ""
-var prompt := ""
+var show_collect := false
 var notices: Array[Dictionary] = []
 var hovered := -1
 var dragging := -1
@@ -76,6 +77,7 @@ func _ready() -> void:
 
 func reset() -> void:
 	chart.reset()
+	return_page = -1
 	page = PACK_TAB
 	items.clear()
 	hotbar.clear()
@@ -86,10 +88,25 @@ func reset() -> void:
 	items[0] = BOTTLE
 	selected = 0
 	nearby = ""
+	show_collect = false
 	notices.clear()
 	dismiss()
 
+func quick_map() -> void:
+	if return_page<0:
+		return_page = page
+	page = MAP
+	cancel_hold()
+	context = -1
+	message = ""
+	hovered = -1
+	queue_redraw()
+
 func dismiss() -> void:
+	if return_page>=0:
+		page = return_page
+		return_page = -1
+	chart.close_menu()
 	chart.panning = false
 	cancel_hold()
 	hovered = -1
@@ -123,7 +140,10 @@ func show_text(label: String, text: String) -> void:
 	queue_redraw()
 
 func back() -> void:
-	if not message.is_empty() or context>=0:
+	if chart.menu_open:
+		chart.close_menu()
+		queue_redraw()
+	elif not message.is_empty() or context>=0:
 		message = ""
 		context = -1
 		queue_redraw()
@@ -213,6 +233,7 @@ func _gui_input(event: InputEvent) -> void:
 			if ribbon(index).has_point(pointer):
 				page = index
 				cancel_hold()
+				chart.close_menu()
 				chart.panning = false
 				hovered = -1
 				queue_redraw()
@@ -223,7 +244,7 @@ func _gui_input(event: InputEvent) -> void:
 	if page==MAP:
 		chart.input(event,origin())
 		mouse_default_cursor_shape = CURSOR_DRAG if chart.panning else CURSOR_ARROW
-		if chart.panning or click:
+		if chart.panning or click or chart.menu_open:
 			queue_redraw()
 		return
 	if page==BUILD:
@@ -477,10 +498,12 @@ func draw_hotbar() -> void:
 			var pos := Vector2(size.x*.71,size.y*.18+i*37)
 			hud.draw_string_outline(title,pos,notice.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25,6,Color(0.12,.07,.02,alpha))
 			hud.draw_string(title,pos,notice.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25,Color(1.,.9,.63,alpha))
-	if nearby and not visible:
-		var prompt_box := Rect2(Vector2(size.x*.5-190,size.y-168),Vector2(380,46))
-		hud.draw_rect(prompt_box,Color("291b11eb"))
-		hud.draw_string(title,prompt_box.position+Vector2(0,31),"[E]   Pick up "+prompt,HORIZONTAL_ALIGNMENT_CENTER,380,23,Color("ffe1a5"))
+	if show_collect and not visible:
+		var center := hud.size*.5
+		hud.draw_arc(center,5.,0,TAU,24,Color("fff6df99"),1.5,true)
+		var label := center+Vector2(-60,30)
+		hud.draw_string_outline(title,label,"Collect",HORIZONTAL_ALIGNMENT_CENTER,120,17,3,Color("19171772"))
+		hud.draw_string(title,label,"Collect",HORIZONTAL_ALIGNMENT_CENTER,120,17,Color("fff8e9ad"))
 
 func _draw() -> void:
 	rng.seed = 418

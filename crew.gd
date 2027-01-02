@@ -4,7 +4,7 @@ extends Node
 const Player := preload("res://scenes/player/player.gd")
 const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
 const PORT := 28741
-const VERSION := 4
+const VERSION := 5
 const MAX_CREW := 4
 enum { SOLO, HOST, CONNECTING, CLIENT }
 
@@ -429,7 +429,15 @@ func _input(event: InputEvent) -> void:
 		inventory.queue_redraw()
 		get_viewport().set_input_as_handled()
 	if event is InputEventKey and event.pressed and not event.echo:
-		if inventory.visible and event.keycode==KEY_ESCAPE:
+		if ready_for_items and event.keycode==KEY_M:
+			if inventory.visible and inventory.page==inventory.MAP:
+				close_inventory()
+			else:
+				if not inventory.visible:
+					open_inventory()
+				inventory.quick_map()
+			get_viewport().set_input_as_handled()
+		elif inventory.visible and event.keycode==KEY_ESCAPE:
 			inventory.back()
 			get_viewport().set_input_as_handled()
 		elif inventory.visible and event.keycode==KEY_TAB:

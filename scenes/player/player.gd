@@ -49,7 +49,9 @@ func _ready() -> void:
 	floor_constant_speed = true
 	floor_stop_on_slope = true
 	floor_max_angle = deg_to_rad(46.)
-	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_ADD_UPWARD_VELOCITY
+	# Godot skips automatic inheritance when a wall is still touching the
+	# capsule on takeoff. Apply the floor velocity once ourselves instead.
+	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING
 	set_spawn_here()
 
 func set_spawn_here() -> void:
@@ -182,12 +184,28 @@ func simulate(command: Vector4, dt: float, clock: float) -> void:
 	if grounded and velocity.y==0. and not horizontal.is_zero_approx():
 		try_step(Vector3(horizontal.x,0,horizontal.y)*dt)
 	move_and_slide()
-	grounded = is_on_floor() and not swimming
+	# A pitching deck may still register contact during the takeoff frame.
+	# Don't turn that contact into a landing while the jump is rising.
+	grounded = is_on_floor() and not swimming and velocity.y<=0.
 	if was_grounded and not grounded and not swimming:
-		# move_and_slide already adds the platform velocity, including the
-		# angular contribution at the contact point. Keep that inertia.
 		launch_motion = Vector2(deck_velocity.x,deck_velocity.z)
-	elif grounded and not was_grounded:
+		velocity += Vector3(deck_velocity.x,maxf(deck_velocity.y,0.),deck_velocity.z)
+	elif not was_grounded and not launch_motion.is_zero_approx() and is_on_wall():
+		# A moving bulkhead blocks motion into it relative to the deck.
+		# Sliding in world space can erase that component of the ship speed.
+		for i in get_slide_collision_count():
+			var hit := get_slide_collision(i)
+			var normal := hit.get_normal()
+			if absf(normal.y)>=cos(floor_max_angle):
+				continue
+			var n := Vector2(normal.x,normal.z).normalized()
+			var carrier := launch_motion.dot(n)
+			if carrier>=0. or hit.get_collider_velocity().dot(normal)>=0.:
+				continue
+			var wanted := carrier+maxf(0.,(horizontal-launch_motion).dot(n))
+			var correction := n*(wanted-Vector2(velocity.x,velocity.z).dot(n))
+			velocity += Vector3(correction.x,0,correction.y)
+	if grounded and not was_grounded:
 		# Return to deck-relative velocity before Godot carries us next tick.
 		var landing_motion := get_platform_velocity()
 		velocity.x -= landing_motion.x

@@ -32,9 +32,13 @@ Press **Tab** after landing to open the last page you viewed. **Inventory** retu
 
 Click an item to carry it, then click a slot to place it. Dragging still works. **Shift + right-click** picks up half a stack, leaving the extra item behind when the count is odd. While carrying items, right-click an empty or matching slot to place one at a time. Placing outside the pack and hotbar throws the carried amount onto the ground. Closing the pack or changing pages returns unplaced items to the source. With an empty cursor, right-click an item for Equip, Use, Drop and Info. Using the bottle opens the note.
 
-**Map** charts nearby islands and water as you explore. Each player has a separate chart for the current world. Drag to pan, scroll to zoom, and double-click to center on your position. Right-click to set or move a waypoint and right-click its cross to clear it. In solo play, the ship symbol tracks a placed wheel. The mouse wheel selects hotbar slots outside the map and building mode.
+**M** opens or closes the map without changing the page remembered by Tab. Each player charts the current world independently. Drag to pan, scroll to zoom, and double-click to center on your position. In solo play, the ship symbol tracks a placed wheel.
 
-Press **E** to collect the nearest loose rock, stick or dropped item. Pickup notices show quantities at the upper right. **Sort** combines matching material stacks and puts quest items and valuables first, followed by usable items, then crafting materials and other non-usables. It leaves hotbar assignments alone. Tab closes the inventory and Escape backs out of the current menu. The host manages pickups for the crew. Each new world starts with a fresh inventory and one valuable bottle per player.
+Right-click the chart and choose **Place Waypoint** or **Move Waypoint**. A red edge arrow points toward an off-screen waypoint. Choose **Add Marker** for a chest, skull, checkmark, star or anchor. Right-click an existing waypoint or marker to remove it.
+
+Press **E** when **Collect** appears near the center of the screen. Small stones are part of the island's generated rock formations. Taking one removes its mesh and collision. Medium and large rocks stay in place. Dropping a rock uses the original loose stone model. Pickup notices show quantities at the upper right.
+
+**Sort** combines matching material stacks and puts quest items and valuables first, followed by usable items, then crafting materials and other non-usables. It leaves hotbar assignments alone. Tab closes the inventory and Escape backs out of the current menu. The host manages pickups for the crew. Each new world starts with a fresh inventory and one valuable bottle per player.
 
 ## Playing together on a LAN
 

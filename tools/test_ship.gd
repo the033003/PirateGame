@@ -135,4 +135,21 @@ func run():
 	check(boat.linear_velocity.z<-.1 and boat.basis.y.y>.9 and pawn.grounded,"Sailing")
 	var helm: Vector3 = boat.to_global(Ship.point(Vector3i(0,0,4)))
 	check(chart.helms(boat)[0].is_equal_approx(Vector2(helm.x,helm.z)),"Marker follows moving helm")
+	Input.action_press("move_forward")
+	for i in 70: await physics_frame
+	var start: Vector3 = boat.to_local(pawn.position)
+	var mast := Ship.point(Vector3i(0,1,-3))
+	check(pawn.grounded and start.distance_to(mast)<.75,"Walking into moving mast")
+	Input.action_press("jump")
+	var peak := 0.
+	var lag := 0.
+	for i in 55:
+		await physics_frame
+		if i==5:
+			Input.action_release("jump")
+			Input.action_release("move_forward")
+		var local: Vector3 = boat.to_local(pawn.position)
+		peak = maxf(peak,local.y-start.y)
+		lag = maxf(lag,local.z-start.z)
+	check(peak>.5 and lag<.55 and pawn.grounded,"Jump against mast, peak %.2f m drift %.2f m"%[peak,lag])
 	quit(0 if ok else 1)

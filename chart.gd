@@ -14,6 +14,15 @@ var tiles := {}
 var visited := {}
 var player := Vector2.ZERO
 var waypoint := Vector2.INF
+var markers := {}
+const ICONS := ["Chest","Skull","Check","Star","Anchor"]
+var menu_open := false
+var picking := false
+var menu_pos := Vector2.ZERO
+var menu_point := Vector2.ZERO
+var cursor := Vector2.ZERO
+var hit_marker := Vector2.INF
+var hit_waypoint := false
 var pan := Vector2.ZERO
 var panning := false
 var level := 4
@@ -25,6 +34,8 @@ func reset() -> void:
 	visited.clear()
 	last = Vector2.INF
 	waypoint = Vector2.INF
+	markers.clear()
+	close_menu()
 	pan = Vector2.ZERO
 	level = 4
 
@@ -99,13 +110,65 @@ func scale_factor() -> float:
 	return SCALES[level]
 
 func zoom(step: int) -> void:
+	close_menu()
 	level = clampi(level-step,0,SCALES.size()-1)
 
 func screen(point: Vector2,rect: Rect2) -> Vector2:
 	return rect.get_center()+(point-player-pan)*scale_factor()
 
+func close_menu() -> void:
+	menu_open = false
+	picking = false
+
+func menu_row(i: int) -> Rect2:
+	return Rect2(menu_pos+Vector2(0,42*i),Vector2(232,42))
+
+func icon_box(i: int) -> Rect2:
+	return Rect2(menu_pos+Vector2(6+i*44,86),Vector2(44,48))
+
+func open_menu(rect: Rect2) -> void:
+	panning = false
+	picking = false
+	menu_open = true
+	menu_pos = (cursor+Vector2(9,9)).min(rect.end-Vector2(240,146))
+	menu_point = player+pan+(cursor-rect.get_center())/scale_factor()
+	hit_waypoint = waypoint.is_finite() and menu_point.distance_to(waypoint)*scale_factor()<17.
+	hit_marker = Vector2.INF
+	var closest := 16.
+	for point in markers:
+		var distance := menu_point.distance_to(point)*scale_factor()
+		if distance<closest:
+			closest = distance
+			hit_marker = point
+
+func choose() -> void:
+	if menu_row(0).has_point(cursor):
+		waypoint = Vector2.INF if hit_waypoint else menu_point
+	elif menu_row(1).has_point(cursor):
+		if hit_marker.is_finite():
+			markers.erase(hit_marker)
+		else:
+			picking = true
+			return
+	elif picking:
+		for i in ICONS.size():
+			if icon_box(i).has_point(cursor):
+				markers[menu_point] = i
+				break
+	close_menu()
+
 func input(event: InputEventMouse,o: Vector2) -> void:
 	var rect := bounds(o)
+	cursor = event.position
+	if menu_open:
+		if event is InputEventMouseButton and event.pressed:
+			if event.button_index==MOUSE_BUTTON_LEFT:
+				choose()
+			elif event.button_index==MOUSE_BUTTON_RIGHT and rect.has_point(cursor):
+				open_menu(rect)
+			else:
+				close_menu()
+		return
 	if event is InputEventMouseMotion and panning:
 		pan-=event.relative/scale_factor()
 	elif event is InputEventMouseButton:
@@ -115,8 +178,13 @@ func input(event: InputEventMouse,o: Vector2) -> void:
 				pan = Vector2.ZERO
 				panning = false
 		elif event.pressed and event.button_index==MOUSE_BUTTON_RIGHT and rect.has_point(event.position):
-			var point := player+pan+(event.position-rect.get_center())/scale_factor()
-			waypoint = Vector2.INF if point.distance_to(waypoint)*scale_factor()<18. else point
+			open_menu(rect)
+
+# Intersect the ray from the chart center with the inset rectangular border.
+func arrow_position(rect: Rect2,target: Vector2) -> Vector2:
+	var delta := target-rect.get_center()
+	var half := rect.size*.5-Vector2.ONE*17.
+	return rect.get_center()+delta/maxf(absf(delta.x)/half.x,absf(delta.y)/half.y)
 
 func helms(boat) -> Array[Vector2]:
 	var points: Array[Vector2] = []
@@ -165,6 +233,10 @@ func draw(c: Control,o: Vector2,world: Node) -> void:
 	c.draw_rect(rect,INK,false,3.)
 	c.draw_string(c.title,rect.position+Vector2(13,27),"N ↑",HORIZONTAL_ALIGNMENT_LEFT,-1,20,Color("ffe6af"))
 	var me := screen(player,rect)
+	for point in markers:
+		var spot := screen(point,rect)
+		if rect.grow(-15).has_point(spot):
+			pin(c,markers[point],spot)
 	for helm in helms(world.yard.boat):
 		var p := screen(helm,rect)
 		if rect.grow(-16).has_point(p):
@@ -176,6 +248,12 @@ func draw(c: Control,o: Vector2,world: Node) -> void:
 		var target := screen(waypoint,rect)
 		if rect.grow(-12).has_point(target):
 			marker(c,2,target)
+		else:
+			c.draw_set_transform(arrow_position(rect,target),(target-rect.get_center()).angle())
+			var arrow := PackedVector2Array([Vector2(13,0),Vector2(-8,10),Vector2(-4,0),Vector2(-8,-10),Vector2(13,0)])
+			c.draw_colored_polygon(arrow,Color("e03625"))
+			c.draw_polyline(arrow,Color("ffedc3"),2.,true)
+			c.draw_set_transform(Vector2.ZERO)
 		c.draw_string(c.title,o+Vector2(589,86),"%d m"%roundi(waypoint.distance_to(player)),HORIZONTAL_ALIGNMENT_CENTER,124,21,VERMILION)
 	if rect.grow(-13).has_point(me):
 		marker(c,0,me,-world.crew.me.rotation.y)
@@ -184,6 +262,57 @@ func draw(c: Control,o: Vector2,world: Node) -> void:
 		marker(c,i,pos)
 		c.draw_string(c.title,pos+Vector2(22,7),LEGEND[i],HORIZONTAL_ALIGNMENT_LEFT,-1,21,INK)
 	c.draw_string(c.script_font,o+Vector2(0,612),"Drag to pan   ·   Scroll to zoom   ·   Double-click to center   ·   Right-click to mark",HORIZONTAL_ALIGNMENT_CENTER,840,19,INK)
+	if menu_open:
+		draw_menu(c)
+
+func draw_menu(c: Control) -> void:
+	var action := "Move" if waypoint.is_finite() else "Place"
+	var rows := [("Remove" if hit_waypoint else action)+" Waypoint","Remove Marker" if hit_marker.is_finite() else "Add Marker"]
+	var panel := Rect2(menu_pos,Vector2(232,136 if picking else 84))
+	c.draw_rect(panel.grow(2),Color("dfbd81"))
+	c.draw_rect(panel,INK)
+	for i in rows.size():
+		var row := menu_row(i)
+		if row.has_point(cursor) or (i==1 and picking):
+			c.draw_rect(row,VERMILION)
+		c.draw_string(c.title,row.position+Vector2(14,28),rows[i],HORIZONTAL_ALIGNMENT_LEFT,-1,20,Color("ffe7b5"))
+	if picking:
+		for i in ICONS.size():
+			var box := icon_box(i)
+			if box.has_point(cursor):
+				c.draw_rect(box,Color("d79d59"))
+			pin(c,i,box.get_center())
+
+func pin(c: Control,kind: int,pos: Vector2) -> void:
+	c.draw_set_transform(pos)
+	var paper := Color("ffedbd")
+	c.draw_circle(Vector2.ZERO,15.,paper)
+	c.draw_circle(Vector2.ZERO,13.,Color("183b44"))
+	match ICONS[kind]:
+		"Chest":
+			c.draw_rect(Rect2(-9,-6,18,13),Color("bf682f"))
+			c.draw_rect(Rect2(-9,-6,18,13),paper,false,1.5)
+			c.draw_line(Vector2(-9,-1),Vector2(9,-1),INK,2.)
+			c.draw_rect(Rect2(-2,-2,4,5),Color("ffcf48"))
+		"Skull":
+			c.draw_circle(Vector2(0,-2),8.,paper)
+			c.draw_rect(Rect2(-5,3,10,6),paper)
+			for side in [-1,1]:
+				c.draw_circle(Vector2(3*side,-2),2.3,INK)
+				c.draw_line(Vector2(2*side,6),Vector2(2*side,9),INK,1.)
+		"Check":
+			c.draw_polyline(PackedVector2Array([Vector2(-8,0),Vector2(-2,6),Vector2(8,-6)]),Color("94efac"),4.,true)
+		"Star":
+			var star := PackedVector2Array()
+			for i in 10:
+				star.append(Vector2.UP.rotated(i*PI/5.)*(11 if i%2==0 else 5))
+			c.draw_colored_polygon(star,Color("ffcf48"))
+		"Anchor":
+			c.draw_arc(Vector2(0,-7),2.5,0,TAU,12,paper,2.,true)
+			c.draw_line(Vector2(0,-4),Vector2(0,8),paper,2.)
+			c.draw_line(Vector2(-5,-2),Vector2(5,-2),paper,2.)
+			c.draw_arc(Vector2.ZERO,8.,0,PI,16,paper,2.,true)
+	c.draw_set_transform(Vector2.ZERO)
 
 func marker(c: Control,kind: int,pos: Vector2,angle := 0.) -> void:
 	c.draw_set_transform(pos,angle)

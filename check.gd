@@ -167,6 +167,7 @@ func check_shells(data: Island) -> bool:
 	var cursor := 0
 	if geo.blocks.size()!=data.stones.size():
 		return false
+	var loose_faces := 0
 	for block in geo.blocks.size():
 		var lo := geo.blocks[block]
 		var hi := geo.blocks[block+1] if block+1<geo.blocks.size() else geo.vertices.size()
@@ -174,6 +175,14 @@ func check_shells(data: Island) -> bool:
 		var foot := geo.vertices[hi-2]
 		var cap := geo.vertices[hi-1]
 		var scale := data.stones[block].basis.get_scale()
+		var small := maxf(scale.x,maxf(scale.y,scale.z))<=geo.SMALL_RADIUS
+		if geo.loose.has(block)!=small:
+			return false
+		if small:
+			var shell: Array = geo.loose[block]
+			if shell[Mesh.ARRAY_VERTEX]!=geo.vertices.slice(lo,hi):
+				return false
+			loose_faces+=shell[Mesh.ARRAY_INDEX].size()
 		var reach := maxf(scale.x,scale.z)*1.6
 		if Vector2(anchor.x-data.spawn.x,anchor.z-data.spawn.z).length()<=reach+3.:
 			return false
@@ -217,7 +226,7 @@ func check_shells(data: Island) -> bool:
 		for edge in edges:
 			if not edges.has(Vector2i(edge.y,edge.x)):
 				return false
-	return cursor==geo.indices.size()
+	return cursor==geo.indices.size() and loose_faces+geo.fixed_indices.size()==cursor
 
 func check_collision(player: CharacterBody3D, land: Node3D) -> bool:
 	var body := land.get_node_or_null("RockFaces/RockCollision") as StaticBody3D

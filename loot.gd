@@ -31,20 +31,29 @@ func reset() -> void:
 	bag.reset()
 
 func populate(cell: Vector2i,land: Node3D,data) -> void:
-	var points: Array = data.pickups.duplicate()
+	# Only the stick half of the old scatter remains. Stones come directly
+	# from the geological shells generated for this island.
+	var points: Array = data.pickups.slice(1,data.pickups.size(),2)
 	if cell==Vector2i.ZERO:
 		# The landing terrace is level and cleared of outcrops.
-		for offset in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
+		for offset in [Vector3.RIGHT,Vector3.FORWARD]:
 			points.push_front(data.spawn+offset*2.)
 	cells[cell] = []
+	for block in data.geology.loose:
+		var key := "%d:%d:stone:%d" % [cell.x,cell.y,block]
+		if collected.has(key):
+			continue
+		var surface: MeshInstance3D = crew.world.add_geology(land,data.geology.loose[block])
+		var pos: Vector3 = land.position+data.stones[block].origin
+		cells[cell].append(key)
+		ground[key] = {"item":Bag.ROCK,"model":surface,"pos":pos}
 	for i in points.size():
-		var key := "%d:%d:%d" % [cell.x,cell.y,i]
+		var key := "%d:%d:stick:%d" % [cell.x,cell.y,i]
 		if collected.has(key):
 			continue
 		var pos: Vector3 = land.position+points[i]
-		var item := Bag.ROCK if i%2==0 else Bag.STICK
 		cells[cell].append(key)
-		spawn_item(key,item,pos,pos)
+		spawn_item(key,Bag.STICK,pos,pos)
 
 func unload_cell(cell: Vector2i) -> void:
 	for key in cells.get(cell,[]):
@@ -242,6 +251,7 @@ func remove_item(key: String) -> void:
 		ground.erase(key)
 	if bag.nearby==key:
 		bag.nearby = ""
+		bag.show_collect = false
 		bag.hud.queue_redraw()
 
 func landing(pawn: Node3D) -> Vector3:
@@ -268,9 +278,11 @@ func refresh_nearby() -> void:
 		if distance<limit:
 			nearest = key
 			limit = distance
-	if bag.nearby!=nearest:
-		bag.nearby = nearest
-		bag.prompt = ground[nearest].item.name if nearest else ""
+	bag.nearby = nearest
+	var yard = crew.world.yard
+	var show_prompt: bool = not nearest.is_empty() and not yard.wheel and not yard.steering and not yard.building
+	if bag.show_collect!=show_prompt:
+		bag.show_collect = show_prompt
 		bag.hud.queue_redraw()
 
 
