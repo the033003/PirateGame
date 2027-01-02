@@ -76,6 +76,12 @@ func run() -> void:
 	print("Swimmer height relative to wave ",player.position.y-sea)
 	ok = ok and absf(player.position.y-sea+1.0)<0.45
 	player.set_flying(true)
+	var loot = scene.crew.loot
+	var gathered: String = loot.cells[home][0]
+	var untouched: String = loot.cells[home][1]
+	player.position = loot.ground[gathered].pos
+	loot.take(gathered)
+	ok = ok and loot.collected.has(gathered)
 	for cell in [Vector2i(6,-6),home]:
 		player.position = Vector3(cell.x*scene.SPACING,125,cell.y*scene.SPACING)
 		for frame in 1200:
@@ -85,7 +91,9 @@ func run() -> void:
 		ok = ok and scene.active.has(cell) and scene.active.size()<=25
 		if cell!=home:
 			ok = ok and not scene.active.has(home)
+			ok = ok and not loot.ground.has(untouched)
 	if scene.active.has(home):
+		ok = ok and not loot.ground.has(gathered) and loot.ground.has(untouched)
 		var restored: PackedFloat32Array = scene.active[home].get_child(0).get_child(0).shape.map_data
 		ok = ok and restored==original
 	print("Travel and regeneration ",ok)

@@ -4,7 +4,7 @@ extends Node
 const Player := preload("res://scenes/player/player.gd")
 const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
 const PORT := 28741
-const VERSION := 2
+const VERSION := 3
 const MAX_CREW := 4
 enum { SOLO, HOST, CONNECTING, CLIENT }
 
@@ -90,8 +90,7 @@ func join(ip: String, port := PORT) -> Error:
 func _offline(reason := "Solo") -> void:
 	if role==SOLO:
 		return
-	if role==CLIENT:
-		loot.reset()
+	# Keep the current world's local pickups and inventory when returning to solo.
 	loot.packs.clear()
 	role=SOLO
 	multiplayer.multiplayer_peer.close()
@@ -411,13 +410,10 @@ func close_inventory() -> void:
 	inventory.dismiss()
 	me.set_input_enabled(resume_input)
 
-func open_inventory(key := 0) -> void:
+func open_inventory() -> void:
 	inventory.can_build = role==SOLO and not world.yard.steering
 	resume_input = me._input_enabled
 	me.set_input_enabled(false)
-	if key and loot.bundles.has(key):
-		inventory.bundle_id = key
-		inventory.cargo = loot.bundles[key].item
 	inventory.show()
 	inventory.queue_redraw()
 
@@ -440,7 +436,7 @@ func _input(event: InputEvent) -> void:
 		elif ready_for_items and not inventory.visible and event.keycode==KEY_E and world.yard.toggle_helm():
 			get_viewport().set_input_as_handled()
 		elif ready_for_items and not inventory.visible and event.keycode==KEY_E and inventory.nearby:
-			open_inventory(inventory.nearby)
+			loot.take(inventory.nearby)
 			get_viewport().set_input_as_handled()
 		elif event.keycode==KEY_F2 or (event.keycode==KEY_ESCAPE and panel.visible):
 			show_menu(not panel.visible)
