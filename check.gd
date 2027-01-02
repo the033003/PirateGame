@@ -18,6 +18,14 @@ func run() -> void:
 		quit(1)
 		return
 	var home := Vector2i.ZERO
+	# Check the island perimeter, open water and both sides of a cell seam.
+	var space = player.get_world_3d().direct_space_state
+	for x in [Island.HALF_SIZE,350.,394.9,395.1]:
+		var point := Vector3(x,0,0)
+		var hit = space.intersect_ray(PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*70,1))
+		if hit.is_empty() or absf(hit.position.y-Island.FLOOR_Y)>.01:
+			printerr("Missing seabed at ",point)
+			ok = false
 	var original: PackedFloat32Array = scene.active[home].get_child(0).get_child(0).shape.map_data
 	if DisplayServer.get_name()!="headless":
 		scene.banner.hide()
@@ -85,10 +93,7 @@ func run() -> void:
 		var data := preload("res://island.gd").new()
 		data.generate(hash(Vector3i(0,seed_value,0)),true)
 		ok = ok and data.spawn.y>1.7 and check_shells(data)
-		for j in data.N:
-			var end := data.N*data.N-1
-			for k in [j,end-j,j*data.N,end-j*data.N]:
-				ok = ok and data.heights[k]<-40
+		ok = ok and check_shelf(data)
 	if DisplayServer.get_name()=="headless":
 		ok = await check_archipelago(scene) and ok
 		ok = await check_seeds(scene,player,original) and ok
@@ -112,6 +117,9 @@ func check_archipelago(scene: Node) -> bool:
 			var signature := hash([data.heights,data.trees,data.stones,data.bushes,data.canopies,data.tufts,data.offset,data.geology.vertices,data.geology.indices])
 			if attempt==0:
 				blocks += data.stones.size()
+				if not check_shelf(data):
+					printerr("Shelf failure at ",c)
+					return false
 				if not check_shells(data):
 					printerr("Shell failure at ",c)
 					return false
@@ -128,6 +136,23 @@ func check_archipelago(scene: Node) -> bool:
 	return styles.size()==6
 
 const Island := preload("res://island.gd")
+
+func check_shelf(data: Island) -> bool:
+	var h := data.heights
+	var end := h.size()-1
+	for j in Island.N:
+		for k in [j,end-j,j*Island.N,end-j*Island.N]:
+			if h[k]>Island.FLOOR_Y:
+				return false
+	# A shallow sample should never drop more than a metre per metre.
+	for i in range(Island.N,h.size()-Island.N):
+		if h[i]<-5. or h[i]>0.:
+			continue
+		var low := minf(minf(h[i-1],h[i+1]),minf(h[i-Island.N],h[i+Island.N]))
+		if h[i]-low>Island.STEP:
+			printerr("Shallow drop ",h[i]-low," at ",i)
+			return false
+	return true
 
 func check_shells(data: Island) -> bool:
 	var geo := data.geology
@@ -273,7 +298,7 @@ func check_layout(scene: Node) -> bool:
 						islands+=1
 						for extent in [-121.,121.]:
 							var delta: Vector3 = layout.center(c,Vector3(extent,0,extent))-Vector3(c.x,0,c.y)*scene.SPACING
-							if maxf(absf(delta.x),absf(delta.z))+192.>=scene.SPACING*.5:
+							if maxf(absf(delta.x),absf(delta.z))+Island.HALF_SIZE>=scene.SPACING*.5:
 								return false
 			if islands<2 or islands>4:
 				return false

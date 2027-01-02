@@ -1,8 +1,12 @@
 extends RefCounted
 # One immutable result per worker job. All mesh and physics objects are
 # created on the main thread after joining the job.
-const N := 193
+const N := 305
 const STEP := 2.0
+const HALF_SIZE := (N-1)*STEP*.5
+const FLOOR_Y := -56.0
+const SHELF_WIDTH := 20.0
+const SLOPE_WIDTH := 104.0
 var heights := PackedFloat32Array()
 var arrays := []
 var lods := {}
@@ -58,21 +62,38 @@ func generate(key: int, home: bool) -> void:
 		if (style==1 and j%2==1) or (style==4 and j==0):
 			radius *= 0.24
 		radii.append(radius)
+	# Reserve a full shelf and slope around even the longest bent spine.
+	var reach := 0.0
+	for j in peaks.size():
+		reach = maxf(reach,peaks[j].length()+radii[j])
+	var fit := minf(1.,(HALF_SIZE-SHELF_WIDTH-SLOPE_WIDTH-4.)/reach)
+	for j in peaks.size():
+		peaks[j] *= fit
+		radii[j] *= fit
 	heights.resize(N*N)
 	for z in N:
 		for x in N:
-			var p := Vector2(x,z)*STEP - Vector2.ONE*192
+			var p := Vector2(x,z)*STEP - Vector2.ONE*HALF_SIZE
 			var a := noise.get_noise_2dv(p)
 			var b := noise.get_noise_2dv(p+Vector2(720,315))
 			var q := p + Vector2(a,b)*23
-			var inland := -300.0
+			var inland := -INF
+			var base := -INF
 			for j in peaks.size():
 				inland = maxf(inland,radii[j]-q.distance_to(peaks[j]))
-			inland = minf(inland + a*15, (182-maxf(absf(p.x),absf(p.y)))*1.6)
+				base = maxf(base,radii[j]-p.distance_to(peaks[j]))
+			# Fade out small coves offshore so the deep contours stay smooth.
+			inland = lerpf(inland+a*15,base,smoothstep(12.,SHELF_WIDTH+SLOPE_WIDTH,-base))
+			if inland < -SHELF_WIDTH:
+				# Match the beach grade and level out just beneath the shared floor.
+				var t := clampf((-inland-SHELF_WIDTH)/SLOPE_WIDTH,0.,1.)
+				var depth := lerpf(-.116*SHELF_WIDTH,FLOOR_Y-.25,smoothstep(0.,1.,t))
+				heights[z*N+x] = depth-.116*SLOPE_WIDTH*t*(1.-t)*(1.-t)
+				continue
 			# A broad sandy apron gives way to spurs along the warped spine.
 			var cliff := smoothstep(0.13,0.52,b)
 			var ridge := 1.0-absf(noise.get_noise_2dv(p*0.74+q*0.12))
-			var h := inland*0.116 + minf(inland+19,0)*0.48
+			var h := inland*0.116
 			var strata := noise.get_noise_2dv(p*2.8+Vector2(55,-80))
 			var uplift := maxf(0,inland-21+cliff*17)*relief
 			var massif := smoothstep(18,39,inland+cliff*25+strata*8)
@@ -81,9 +102,7 @@ func generate(key: int, home: bool) -> void:
 			h += uplift*(.15+ridge*.16)+massif*(4.+ridge*5.)*relief
 			h += escarpment*smoothstep(3,20,inland)*relief*(14.+strata*8.)
 			h += strata*(.26+massif*2.2)*smoothstep(-1,5,h)
-			# Always submerge the boundary beyond the optical depth of the water.
-			var edge := smoothstep(158,192,maxf(absf(p.x),absf(p.y)))
-			heights[z*N+x] = lerpf(maxf(-48,h),-56,edge)
+			heights[z*N+x] = h
 	smooth_slopes()
 	erode()
 	if home:
@@ -101,7 +120,7 @@ func prepare_landing() -> void:
 		var z := i/N
 		var slope := maxf(absf(heights[i+1]-heights[i-1]),absf(heights[i+N]-heights[i-N]))
 		var shore := minf(minf(heights[i-3],heights[i+3]),minf(heights[i-N*3],heights[i+N*3]))
-		var score := z*STEP-absf(x*STEP-192)*.32-absf(heights[i]-2.45)*6.-slope*5.
+		var score := z*STEP-absf(x*STEP-HALF_SIZE)*.32-absf(heights[i]-2.45)*6.-slope*5.
 		score -= maxf(0.,1.1-shore)*16.+maxf(0.,2.1-heights[i])*50.
 		if score>best:
 			site=i
@@ -112,7 +131,7 @@ func prepare_landing() -> void:
 			var i := site+z*N+x
 			var blend := smoothstep(1.42,4.2,Vector2(x,z).length())
 			heights[i] = lerpf(level,heights[i],blend)
-	spawn = Vector3((site%N)*STEP-192,level,(site/N)*STEP-192)
+	spawn = Vector3((site%N)*STEP-HALF_SIZE,level,(site/N)*STEP-HALF_SIZE)
 
 func smooth_slopes() -> void:
 	var src := heights.duplicate()
@@ -193,7 +212,7 @@ func build_mesh(key: int) -> void:
 		var x := i%N
 		@warning_ignore("integer_division")
 		var z := i/N
-		var p := Vector3(x*STEP-192,heights[i],z*STEP-192)
+		var p := Vector3(x*STEP-HALF_SIZE,heights[i],z*STEP-HALF_SIZE)
 		var n := Vector3.UP
 		if x>0 and x<N-1 and z>0 and z<N-1:
 			n = Vector3(heights[i-1]-heights[i+1],2*STEP,heights[i-N]-heights[i+N]).normalized()
@@ -206,6 +225,8 @@ func build_mesh(key: int) -> void:
 			if score>best:
 				best = score
 				spawn = p
+		if p.y<=-1.8:
+			continue
 		var patch := cover.get_noise_2d(p.x,p.z)
 		if p.y>2.05 and p.y<10 and n.y>.83 and patch>-.15 and dune.randf()<.52:
 			var size := dune.randf_range(.56,1.55)

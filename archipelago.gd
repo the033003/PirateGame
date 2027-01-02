@@ -28,6 +28,6 @@ static func occupied(cell: Vector2i, world_seed: int) -> bool:
 static func center(cell: Vector2i, jitter: Vector3) -> Vector3:
 	var d := cell-anchor(cell)
 	# Pull satellites in toward the spine, leaving sailing lanes between groups.
-	# Keep the entire 384 m terrain tile inside its own streaming cell.
-	var shift := jitter*.81-Vector3(d.x,0,d.y)*101.
+	# Keep the entire 608 m terrain tile inside its own streaming cell.
+	var shift := jitter*.36-Vector3(d.x,0,d.y)*46.
 	return Vector3(cell.x,0,cell.y)*SPACING+shift

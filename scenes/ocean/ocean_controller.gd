@@ -248,18 +248,18 @@ func set_coast(land: Node3D) -> void:
 func bed_height(xz: Vector2) -> float:
 	var cell := Vector2i((xz/Layout.SPACING).round())
 	if not shores.has(cell):
-		return -56.
+		return Island.FLOOR_Y
 	var origin: Vector2=shores[cell].origin
 	var samples: PackedFloat32Array=shores[cell].heights
 	var p := (xz-origin)/Island.STEP+Vector2.ONE*((Island.N-1)*.5)
 	var a := Vector2i(p.floor())
 	if a.x<0 or a.y<0 or a.x>=Island.N-1 or a.y>=Island.N-1:
-		return -56.
+		return Island.FLOOR_Y
 	var f := p-Vector2(a)
 	var i := a.y*Island.N+a.x
 	var lo := lerpf(samples[i],samples[i+1],f.x)
 	var hi := lerpf(samples[i+Island.N],samples[i+Island.N+1],f.x)
-	return lerpf(lo,hi,f.y)
+	return maxf(Island.FLOOR_Y,lerpf(lo,hi,f.y))
 
 var wave_clock := 0.0
 

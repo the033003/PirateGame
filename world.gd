@@ -6,6 +6,7 @@ const SPACING := Layout.SPACING
 @export var world_seed := 1337
 var active := {}
 var jobs := {}
+var seabed := MeshInstance3D.new()
 var terrain := ShaderMaterial.new()
 var palm: ArrayMesh
 var rock := ShaderMaterial.new()
@@ -32,6 +33,22 @@ func _ready() -> void:
 	terrain.set_shader_parameter("grass_surface",preload("res://textures/grass_ground_surface.png"))
 	terrain.set_shader_parameter("sand_surface",preload("res://textures/coast_sand_01_surface.png"))
 	terrain.set_shader_parameter("rock_surface",preload("res://textures/rock_face_surface.png"))
+	# The island slopes sink slightly into this plane to avoid coplanar faces.
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE*10000.
+	plane.subdivide_width = 63
+	plane.subdivide_depth = 63
+	seabed.mesh = plane
+	seabed.material_override = terrain
+	seabed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(seabed)
+	# Infinite collision also covers distant crew and empty cells.
+	var floor_body := StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	floor_shape.shape = WorldBoundaryShape3D.new()
+	floor_body.position.y = Island.FLOOR_Y
+	floor_body.add_child(floor_shape)
+	add_child(floor_body)
 	rock.shader = preload("res://scatter.gdshader")
 	rock.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
 	rock.set_shader_parameter("surface_map",preload("res://textures/rock_face_surface.png"))
@@ -70,6 +87,7 @@ func start_seed(number: int) -> void:
 
 func refresh(cell: Vector2i) -> void:
 	focus = cell
+	seabed.position = Vector3(cell.x*SPACING,Island.FLOOR_Y,cell.y*SPACING)
 	$Ocean.set_coast(active.get(cell))
 	for c in active.keys():
 		if Vector2i(c).distance_squared_to(cell)>8 and not extra_cells.has(c):
