@@ -539,7 +539,7 @@ func aim():
 					break
 		if not found:
 			return
-		if tool in [Ship.FLOOR,Ship.MAST,Ship.WHEEL]:
+		if tool in [Ship.FLOOR,Ship.MAST,Ship.TALL_MAST,Ship.WHEEL]:
 			snap = 0
 		ghost.global_transform = boat.global_transform*Transform3D(Basis(Vector3.UP,snap*PI/2),Ship.point(cell))
 		permitted = boat.allows(cell,tool,snap)

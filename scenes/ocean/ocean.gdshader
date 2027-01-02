@@ -181,13 +181,61 @@ uniform vec2 hull_limits = vec2(0.);
 uniform mat4 world_to_hull;
 uniform sampler2D hull_widths : filter_linear, repeat_disable;
 
+// World-space stern samples: XZ, spreading half-width and remaining foam.
+uniform vec4 wake_bounds = vec4(0.);
+uniform vec4 stern_trail[16];
+
+float stern_foam(vec2 pos, float clock) {
+	if (wake_bounds.z <= wake_bounds.x || any(lessThan(pos,wake_bounds.xy)) ||
+			any(greaterThan(pos,wake_bounds.zw))) return 0.;
+	float nearest = 1e10;
+	vec2 profile = vec2(0.);
+	float along = 0.;
+	float travelled = 0.;
+	for (int i=0; i<15; i++) {
+		vec4 a = stern_trail[i];
+		vec4 b = stern_trail[i+1];
+		vec2 axis = b.xy-a.xy;
+		float len = length(axis);
+		if (len<.001) continue;
+		float h = dot(pos-a.xy,axis)/(len*len);
+		float u = clamp(h,0.,1.);
+		vec2 delta = pos-(a.xy+axis*u);
+		float d2 = dot(delta,delta);
+		if (d2<nearest) {
+			nearest = d2;
+			profile = mix(a.zw,b.zw,u);
+			along = travelled+len*h;
+		}
+		travelled += len;
+	}
+	if (profile.y<=.001 || along<-.5 || along>=travelled || nearest>profile.x*profile.x*2.25) return 0.;
+	float eddy = fbm(pos*.62+vec2(clock*.16,-clock*.22));
+	float flecks = gnoise(pos*3.7+vec2(eddy*3.,clock*.43));
+	float across = sqrt(nearest)/max(.1,profile.x)+(eddy-.5)*.30;
+	float arms = 1.-smoothstep(.018,.20,abs(across-.94));
+	float curl = .5+.5*sin(along*2.1+eddy*8.-clock*2.4);
+	float wash = (1.-smoothstep(.05,.9,across))*exp(-along*.045);
+	float foam = arms*(.49+.43*curl)+wash*.84;
+	foam *= smoothstep(0.,min(10.,travelled*.45),travelled-along);
+	return foam*smoothstep(.18,.72,eddy*.57+flecks*.43)*profile.y*
+		smoothstep(-.5,.4,along)*wake_strength_scale;
+}
+
 void fragment() {
+	float bow_wash = 0.;
 	if (hull_limits.y > hull_limits.x) {
 		vec3 local = (world_to_hull * vec4(world_pos,1.)).xyz;
 		float t = (local.z-hull_limits.x)/(hull_limits.y-hull_limits.x);
-		if (t>0. && t<1. && local.y>-.18 && local.y<1.5) {
+		if (t>0. && t<1. && local.y<1.5) {
 			vec2 section = texture(hull_widths,vec2((t*255.+.5)/256.,.5)).rg;
-			if (abs(local.x-section.x)<section.y*.96) discard;
+			float outside = abs(local.x-section.x)-section.y*.96;
+			if (local.y>-.18 && outside<0.) discard;
+			if (wake_bounds.z>wake_bounds.x && outside>-.25 && outside<2.5) {
+				float bow = 1.-smoothstep(.1,.52,t);
+				float wash_width = (.42+.13*section.y)*(.56+bow);
+				bow_wash = (1.-smoothstep(0.,wash_width,abs(outside)))*(.4+.6*bow)*stern_trail[0].w;
+			}
 		}
 	}
 	float t = (wave_clock < 0.0 ? TIME : wave_clock) + time_offset;
@@ -276,6 +324,12 @@ void fragment() {
 	float shore_break = 0.0;
 	float object_foam = 0.0;
 	float wake_trail = 0.0;
+	if (interaction_enabled>.5) {
+		wake_trail = stern_foam(world_pos.xz,t);
+		if (bow_wash>0.) {
+			wake_trail += bow_wash*(.28+fbm(world_pos.xz*1.6+t*.33))*wake_strength_scale;
+		}
+	}
 	float wet_contact = 0.0;
 	if (interaction_enabled > 0.5) {
 		if (clearance < shore_foam_width*2.2) {

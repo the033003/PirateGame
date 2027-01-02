@@ -11,6 +11,7 @@ var sections := []
 var shapes := []
 var samples := []
 var stern_point := Vector3.ZERO
+var bowsprit_tip := Vector3.ZERO
 var depth := 0.
 var volume := 0.
 var centroid := Vector3.ZERO
@@ -263,6 +264,7 @@ func detail():
 	var tip := Vector3(start.mid,1.28,start.z)
 	var length := clampf(depth*1.85,1.7,6.)
 	var pole := tip+Vector3(0,length*.37,-length)
+	bowsprit_tip = pole
 	beam_between(tip+Vector3(0,-.6,1.7),pole,.115,TAR)
 	for i in 5:
 		var p := tip.lerp(pole,.12+.19*i)
@@ -275,38 +277,69 @@ func detail():
 		for k in range(0,13,2):
 			ground_points.append(line[k])
 
-func standing_rigging(masts: Array,rig_level := 0) -> ArrayMesh:
+# Check straight stays against the envelope swept as the yards brace 60°
+# either way. A line behind the rotating yard cannot touch its canvas.
+func clear_stay(a: Vector3,b: Vector3,masts: Array) -> bool:
+	var steps := maxi(1,ceili(a.distance_to(b)/.15))
+	for mast in masts:
+		for i in steps+1:
+			var p: Vector3 = (a.lerp(b,float(i)/steps)-mast.foot)/mast.scale
+			if p.y<2.88 or p.y>8.12 or p.x*p.x+p.z*p.z>13.7:
+				continue
+			var sweep := absf(p.x)*.867
+			if p.z*.5-sweep>=.025:
+				continue
+			# Clearance for the forward belly of the cloth, including its
+			# thickness. The sail narrows to its yard near the masthead.
+			var billow := .32+minf(.8,maxf(0.,8.08-p.y)*.51)
+			if p.z*.5+sweep > -billow:
+				return false
+	return true
+
+func standing_rigging(masts: Array,fore_anchor: Vector3) -> ArrayMesh:
 	surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rope := Color("42291d")
-	var bow: Dictionary = sections.front()
 	var stern: Dictionary = sections.back()
-	var tip := Vector3(bow.mid,1.28,bow.z)
-	var length := clampf(depth*1.85,1.7,6.)
-	var last := tip+Vector3(0,length*.37,-length)+Vector3.UP*rig_level*DECK_HEIGHT
-	masts.sort_custom(func(a,b): return a.z<b.z)
-	for foot in masts:
-		var peak: Vector3 = foot+Vector3.UP*8.85
-		beam_between(last,peak,.031,rope)
+	var last := fore_anchor
+	masts.sort_custom(func(a,b): return a.foot.z<b.foot.z)
+	for mast in masts:
+		var foot: Vector3 = mast.foot
+		var size: float = mast.scale
+		var peak := foot+Vector3.UP*8.85*size
+		if clear_stay(last,peak,masts):
+			beam_between(last,peak,.031,rope)
 		last = peak
+		var nearest: Dictionary = sections[0]
+		for s in sections:
+			if absf(s.z-foot.z-size)<absf(nearest.z-foot.z-size):
+				nearest = s
 		for side in ["left","right"]:
-			var nearest: Dictionary = sections[0]
-			for s in sections:
-				if absf(s.z-foot.z)<absf(nearest.z-foot.z):
-					nearest = s
-			var base: Vector3 = nearest[side][21]+Vector3.UP*rig_level*DECK_HEIGHT
+			var base: Vector3 = nearest[side][21]+Vector3.UP*level*DECK_HEIGHT
 			var left := base+Vector3.FORWARD*.68
 			var right := base+Vector3.BACK*.68
-			var head := peak-Vector3.UP*1.35
+			var head := peak+Vector3(0,-1.35,.15)*size
+			var end := head
+			# A short aft spreader leads the shrouds under the sail on
+			# broad hulls where a straight run would pierce the canvas.
+			if not clear_stay(left,head,masts) or not clear_stay(right,head,masts):
+				end = foot+Vector3(-.62 if side=="left" else .62,2.55,1.28)*size
+				if not clear_stay(end,head,masts) or not clear_stay(left,end,masts) or not clear_stay(right,end,masts):
+					continue
+				beam_between(foot+Vector3.UP*2.55*size,end,.06,OAK)
+				beam_between(end,head,.032,rope)
 			for j in 3:
-				beam_between(left.lerp(right,j*.5),head,.025,rope)
-			for j in 12:
-				var t := (j+.6)/16.
-				beam_between(left.lerp(head,t),right.lerp(head,t),.016,rope)
+				beam_between(left.lerp(right,j*.5),end,.025,rope)
+			var rungs := clampi(int(base.distance_to(end)/.6),2,18)
+			for j in rungs:
+				var t := (j+.6)*.76/rungs
+				beam_between(left.lerp(end,t),right.lerp(end,t),.016,rope)
 		var flag := Color("9c2921")
-		var corner := peak+Vector3.BACK*1.8
-		quad(peak,peak-Vector3.UP*.52,corner-Vector3.UP*.23,corner,flag)
+		var corner := peak+Vector3.BACK*1.8*size
+		quad(peak,peak-Vector3.UP*.52*size,corner-Vector3.UP*.23*size,corner,flag)
 	for side in ["left","right"]:
-		beam_between(last,stern[side][21]+Vector3.UP*rig_level*DECK_HEIGHT,.027,rope)
+		var tie: Vector3 = stern[side][21]+Vector3.UP*level*DECK_HEIGHT
+		if clear_stay(last,tie,masts):
+			beam_between(last,tie,.027,rope)
 	surface.generate_normals()
 	return surface.commit()

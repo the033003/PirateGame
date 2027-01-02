@@ -19,10 +19,11 @@ Press **Tab** and choose **Build**. Select a blueprint or Remove piece. Left-cli
 - **Upper decks** — Place a post or stairs, then aim Deck at the high end to start the next level. Decks are spaced 3.2 m apart with 2.8 m of headroom.
 - **Hull** — Select Hull for straight panels or Rounded hull for a curved preview. H switches while placing. Straight fits one edge, or F fills a row. Rounded previews the entire deck you target and credits existing panels. Fit it separately on each level. Keep upper decks supported and leave openings over stairs.
 - **Openings** — Remove piece cuts out one section without removing the keel. Fit a panel at the gap to repair it. Remove all sides on that level before changing its deck footprint.
-- **Boarding** — Fit a climbing net to an exposed hull section before launching. Face the net and hold W or press Space. Face a rail from the deck and press Space to vault out.
+- **Boarding** — Fit a climbing net to an exposed hull section before launching. Its lashings hook over the top of straight or rounded panels. Face the net and hold W or press Space. Face a rail from the deck and press Space to vault out.
 - **Launch** — Stand on shore beside the hull, face the sea and hold G. Walk alongside it. Release G to coast. Pushing a beached ship furls its sails.
 - **Material costs** — Main has an optional charge_ship_materials setting, off by default. Straight panels cost four sticks, nets cost three, and curved sections use their length. Refitting credits paid sticks and returns any surplus. Other pieces are free.
-- **Sail** — Place a mast (6) with overhead clearance and a wheel (7) on a separate tile. Stow the mallet and stand near the wheel. Press E to take or leave the wheel. W unfurls the sails, S furls them, and A/D steer. Sail power stays set when you walk away.
+- **Masts** — Choose Mast or Tall mast in Build. The 13.5 m tall mast carries 2.25 times the sail area of the 9 m mast, giving about 40% more target speed on a single-mast boat. It weighs 820 kg and needs more overhead clearance.
+- **Sail** — Place the wheel on a separate tile. Stow the mallet and stand near the wheel. Press E to take or leave the wheel. W unfurls the sails, S furls them, and A/D steer. Sail power stays set when you walk away. The wake widens with the stern and lasts longer on larger hulls. Its foam builds with speed and fades after stopping.
 
 This prototype keeps one temporary vessel. Changing seed or entering multiplayer clears it. The ground slide samples terrain, so use a clear beach. Rounded hulls use sampled displacement and a water mask. Compartments and flooding are still future work.
 
@@ -84,6 +85,7 @@ godot --headless --import
 godot --headless --script tools/test_movement.gd
 godot --headless --script tools/test_inventory.gd
 godot --headless --script tools/test_ship.gd
+godot --headless --script tools/test_rigging.gd
 python tools/test_sessions.py
 godot --headless --script check.gd
 godot --resolution 1280x720 --script check.gd
