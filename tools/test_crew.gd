@@ -35,9 +35,10 @@ func run() -> void:
 		crew.ocean.register_interaction_source({"pos":Vector2(42,73),"kind":2})
 		print("LISTENING")
 		await wait_until(func():return crew.remotes.size()==1,"guest spawned")
-		await wait_until(func():return crew.inventory.nearby!=0,"guest dropped a bundle")
-		crew.loot.request(crew.inventory.BUNDLE,1,crew.inventory.nearby)
+		await wait_until(func():return not crew.loot.drops.is_empty(),"guest dropped a bottle")
+		crew.loot.take(crew.loot.drops.keys()[0])
 		await wait_until(func():return crew.inventory.items[1]==crew.inventory.BOTTLE,"host retrieved guest item")
+		await wait_until(func():return crew.loot.collected.size()==1,"guest collected shared resource")
 		var guest=crew.remotes.values()[0]
 		var pos: Vector3=guest.position
 		Input.action_press("move_right")
@@ -59,8 +60,11 @@ func run() -> void:
 			quit(1)
 			return
 		print("PASS late join ocean interactions")
-		crew.loot.request(0,crew.inventory.DROP,0)
-		await wait_until(func():return crew.inventory.items[0].is_empty() and crew.loot.bundles.is_empty(),"shared bundle transfer")
+		crew.loot.request(0,crew.inventory.DROP)
+		await wait_until(func():return crew.inventory.items[0].is_empty() and crew.loot.drops.is_empty(),"shared item transfer")
+		await wait_until(func():return not crew.inventory.nearby.is_empty(),"nearby resource")
+		crew.loot.take(crew.inventory.nearby)
+		await wait_until(func():return crew.inventory.items[0].get("category")=="Crafting","guest received resource")
 		crew.change_seed(91)
 		if scene.world_seed!=1340 or me.flight_allowed or not me.camera.current:
 			quit(1)

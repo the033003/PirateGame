@@ -63,7 +63,7 @@ func run() -> void:
 		mouse(end,0)
 		ok = ok and bag.items[i].is_empty() and bag.items[target]==bag.BOTTLE
 	mouse(bag.slot(0).get_center(),1)
-	mouse(Vector2(15,15),0)
+	mouse(bag.origin()+Vector2(65,150),0)
 	ok = ok and bag.items[0]==bag.BOTTLE and bag.dragging==-1
 	mouse(bag.slot(0).get_center(),1)
 	key(KEY_ESCAPE)
@@ -88,7 +88,7 @@ func run() -> void:
 	key(KEY_ESCAPE)
 	choose(bag,0,0)
 	ok = ok and bag.hotbar.back()==bag.BOTTLE and bag.items[0].is_empty()
-	drag(bag,bag.BUNDLE-1,7)
+	drag(bag,bag.TOTAL-1,7)
 	drag(bag,7,bag.PACK)
 	ok = ok and bag.hotbar[0]==bag.BOTTLE and bag.items[7].is_empty()
 	print("Pack, hotbar and context actions ",ok)
@@ -96,21 +96,54 @@ func run() -> void:
 	key(KEY_TAB)
 	for i in 35:
 		await physics_frame
-	ok = ok and bag.nearby!=0 and bag.hotbar[0].is_empty()
+	ok = ok and bag.nearby.begins_with("drop:") and bag.hotbar[0].is_empty()
 	if DisplayServer.get_name()!="headless":
 		world.crew.me.camera_pivot.rotation.x = -.66
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png("res://.godot/hotbar-preview.png")
 		await process_frame
 	key(KEY_E)
-	ok = ok and bag.visible and bag.cargo==bag.BOTTLE
-	mouse(bag.slot(bag.BUNDLE).get_center())
+	var loot = world.crew.loot
+	ok = ok and not bag.visible and bag.items[0]==bag.BOTTLE and loot.drops.is_empty()
+	print("Drop and retrieve ",ok)
+	for i in 4:
+		await physics_frame
+		key(KEY_E)
+	ok = ok and loot.collected.size()==4 and bag.notices.size()==4
 	if DisplayServer.get_name()!="headless":
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("res://.godot/bundle-preview.png")
-	drag(bag,bag.BUNDLE,10)
-	ok = ok and bag.items[10]==bag.BOTTLE and world.crew.loot.bundles.is_empty()
-	print("Drop and retrieve ",ok)
+		root.get_texture().get_image().save_png("res://.godot/gains.png")
+		await process_frame
+	key(KEY_TAB)
+	drag(bag,0,12)
+	mouse(bag.sort_box().get_center(),1)
+	mouse(bag.sort_box().get_center(),0)
+	ok = ok and bag.items[0]==bag.BOTTLE and bag.items[1].get("name")=="Rock" and bag.items[2].get("name")=="Stick"
+	ok = ok and bag.items[1].get("count")==2 and bag.items[2].get("count")==2
+	print("Gather, stack and sort ",ok)
+	var sample: Array = [bag.STICK,bag.ROCK,bag.STICK,bag.BOTTLE,{"name":"Food","use":"eat"}]
+	while sample.size()<bag.PACK:
+		sample.append({})
+	sample.append(bag.ROCK)
+	loot.organize(sample)
+	ok = ok and sample[0]==bag.BOTTLE and sample[1].name=="Food" and sample[2]==bag.ROCK
+	ok = ok and sample[3].get("count")==2 and sample[bag.PACK]==bag.ROCK
+	ok = ok and not loot.store_item([bag.BOTTLE],bag.ROCK)
+	mouse(bag.slot(0).get_center())
+	if DisplayServer.get_name()!="headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://.godot/sort.png")
+		await process_frame
+	mouse(bag.slot(1).get_center(),1)
+	mouse(Vector2(10,10),0)
+	ok = ok and bag.items[1].is_empty() and loot.drops.size()==1
+	key(KEY_TAB)
+	for frame in 30:
+		await physics_frame
+	key(KEY_E)
+	ok = ok and bag.items[1].get("count")==2 and bag.notices[0].text=="+2 Rock"
+	print("Drag out and retrieve stack ",ok)
+	key(KEY_TAB)
 	for tab in 3:
 		for i in 5:
 			mouse(bag.ribbon(tab).get_center())

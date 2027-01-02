@@ -1,63 +1,115 @@
 extends Node
-# Slot numbers span the pack, hotbar and one open bundle. Only the host
-# changes ownership. Clients send slot numbers, never item data or positions.
+# Only the host changes ownership. Peers request a pickup by its stable cell
+# and sample ID, never by supplying item data, counts or positions.
 const Bag := preload("res://inventory.gd")
 const REACH := 3.25
 var crew
 var bag: Bag
 var packs := {}
-var bundles := {}
+var ground := {}
+var collected := {}
+var cells := {}
+var drops := {}
 var serial := 0
+var models := {}
 
 func _ready() -> void:
 	crew = get_parent()
 	bag = crew.inventory
 	bag.transfer.connect(request)
+	bag.sort_requested.connect(sort_pack)
 
 func reset() -> void:
-	for entry in bundles.values():
+	for entry in ground.values():
 		entry.model.queue_free()
-	bundles.clear()
+	ground.clear()
+	cells.clear()
+	collected.clear()
+	drops.clear()
 	packs.clear()
 	bag.reset()
 
+func populate(cell: Vector2i,land: Node3D,data) -> void:
+	var points: Array = data.pickups.duplicate()
+	if cell==Vector2i.ZERO:
+		# The landing terrace is level and cleared of outcrops.
+		for offset in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
+			points.push_front(data.spawn+offset*2.)
+	cells[cell] = []
+	for i in points.size():
+		var key := "%d:%d:%d" % [cell.x,cell.y,i]
+		if collected.has(key):
+			continue
+		var pos: Vector3 = land.position+points[i]
+		var item := Bag.ROCK if i%2==0 else Bag.STICK
+		cells[cell].append(key)
+		spawn_item(key,item,pos,pos)
+
+func unload_cell(cell: Vector2i) -> void:
+	for key in cells.get(cell,[]):
+		remove_item(key)
+	cells.erase(cell)
+
 func welcome(id: int) -> void:
 	var pack := []
-	for i in Bag.BUNDLE:
+	for i in Bag.TOTAL:
 		pack.append({})
 	pack[0] = Bag.BOTTLE
 	packs[id] = pack
-	update_pack.rpc_id(id,crew.round_id,pack)
-	for key in bundles:
-		var entry = bundles[key]
-		update_bundle.rpc_id(id,crew.round_id,key,entry.item,entry.pos,entry.pos)
+	update_pack.rpc_id(id,crew.round_id,pack,{})
+	sync_collected.rpc_id(id,crew.round_id,collected.keys())
+	for key in drops:
+		var entry = ground[key]
+		update_ground.rpc_id(id,crew.round_id,key,entry.item,entry.pos,entry.pos)
 
-func request(source: int, target: int, key: int) -> void:
+@rpc("authority","call_remote","reliable")
+func sync_collected(generation: int, keys: Array) -> void:
+	if generation==crew.round_id:
+		for key in keys:
+			collected[key] = true
+			remove_item(key)
+
+func request(source: int,target: int) -> void:
+	command(source,target,"")
+
+func take(key: String) -> void:
+	command(Bag.TAKE,0,key)
+
+func sort_pack() -> void:
+	command(Bag.SORT,0,"")
+
+func command(source: int,target: int,key: String) -> void:
 	if crew.role==crew.CLIENT:
 		move_item.rpc_id(1,crew.round_id,source,target,key)
 	else:
 		move_for(1,source,target,key)
 
 @rpc("any_peer","call_remote","reliable")
-func move_item(generation: int, source: int, target: int, key: int) -> void:
+func move_item(generation: int, source: int, target: int, key: String) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if crew.role==crew.HOST and generation==crew.round_id and packs.has(id):
 		move_for(id,source,target,key)
 
-func move_for(id: int, source: int, target: int, key: int) -> void:
-	if source<0 or source>Bag.BUNDLE or target<Bag.DROP or target>Bag.BUNDLE or source==target:
-		return
+func move_for(id: int, source: int, target: int, key: String) -> void:
 	var pawn: Node3D = crew.me if id==1 else crew.remotes[id]
 	var pack: Array = bag.items+bag.hotbar if id==1 else packs[id]
-	var touches_bundle := source==Bag.BUNDLE or target==Bag.BUNDLE
-	if touches_bundle and (not bundles.has(key) or pawn.position.distance_to(bundles[key].pos)>REACH):
-		return
-	var item: Dictionary = bundles[key].item if source==Bag.BUNDLE else pack[source]
-	if item.is_empty():
-		return
-	if target==Bag.DROP:
-		if source==Bag.BUNDLE:
+	var gain := {}
+	if source==Bag.SORT:
+		organize(pack)
+	elif source==Bag.TAKE:
+		if not ground.has(key) or pawn.position.distance_to(ground[key].pos)>REACH:
 			return
+		gain = ground[key].item
+		if not store_item(pack,gain):
+			if id==1:
+				bag.notify_player("Inventory full")
+			else:
+				full.rpc_id(id)
+			return
+		publish(key,{},Vector3.ZERO,Vector3.ZERO)
+	elif source<0 or source>=Bag.TOTAL or target<Bag.DROP or target>=Bag.TOTAL or source==target or pack[source].is_empty():
+		return
+	elif target==Bag.DROP:
 		var location := landing(pawn)
 		if not location.is_finite():
 			if id==1:
@@ -66,20 +118,64 @@ func move_for(id: int, source: int, target: int, key: int) -> void:
 				no_ground.rpc_id(id)
 			return
 		serial+=1
+		publish("drop:%d"%serial,pack[source],location,pawn.position+Vector3.UP*1.25)
 		pack[source] = {}
-		publish(serial,item,location,pawn.position+Vector3.UP*1.25)
-	elif touches_bundle:
-		var index := target if source==Bag.BUNDLE else source
-		var other: Dictionary = pack[index]
-		pack[index] = bundles[key].item
-		publish(key,other,bundles[key].pos,bundles[key].pos)
 	else:
-		pack[source] = pack[target]
-		pack[target] = item
+		var item: Dictionary = pack[source]
+		if matches_stack(item,pack[target]):
+			pack[target] = combine(item,pack[target])
+			pack[source] = {}
+		else:
+			pack[source] = pack[target]
+			pack[target] = item
 	if id==1:
-		update_pack(crew.round_id,pack)
+		update_pack(crew.round_id,pack,gain)
 	else:
-		update_pack.rpc_id(id,crew.round_id,pack)
+		update_pack.rpc_id(id,crew.round_id,pack,gain)
+
+func matches_stack(a: Dictionary,b: Dictionary) -> bool:
+	return a.get("stack",false) and a.name==b.get("name","")
+
+func combine(a: Dictionary,b: Dictionary) -> Dictionary:
+	var result := a.duplicate()
+	result.count = a.get("count",1)+b.get("count",1)
+	return result
+
+func store_item(pack: Array,item: Dictionary) -> bool:
+	var empty := -1
+	for i in pack.size():
+		if matches_stack(item,pack[i]):
+			pack[i] = combine(item,pack[i])
+			return true
+		if empty<0 and pack[i].is_empty():
+			empty = i
+	if empty<0:
+		return false
+	pack[empty] = item
+	return true
+
+func priority(item: Dictionary) -> int:
+	if item.get("category","") in ["Quest","Valuable"]:
+		return 0
+	return 1 if item.has("use") else 2
+
+func organize(pack: Array) -> void:
+	var merged := []
+	for item in pack.slice(0,Bag.PACK):
+		if not item.is_empty():
+			merged.append({})
+			store_item(merged,item)
+	merged = merged.filter(func(item): return not item.is_empty())
+	merged.sort_custom(func(a,b):
+		if priority(a)==priority(b):
+			return a.name<b.name
+		return priority(a)<priority(b))
+	for i in Bag.PACK:
+		pack[i] = merged[i] if i<merged.size() else {}
+
+@rpc("authority","call_remote","reliable")
+func full() -> void:
+	bag.notify_player("Inventory full")
 
 @rpc("authority","call_remote","reliable")
 func no_ground() -> void:
@@ -87,41 +183,42 @@ func no_ground() -> void:
 		bag.show_text("Cannot drop here","Move closer to solid ground.")
 
 @rpc("authority","call_remote","reliable")
-func update_pack(generation: int, pack: Array) -> void:
+func update_pack(generation: int, pack: Array,gain: Dictionary) -> void:
 	if generation!=crew.round_id:
 		return
 	bag.items.assign(pack.slice(0,Bag.PACK))
 	bag.hotbar.assign(pack.slice(Bag.PACK))
+	if not gain.is_empty():
+		bag.notify_player("+%d %s" % [gain.get("count",1),gain.name])
 	bag.queue_redraw()
 	bag.hud.queue_redraw()
 
-func publish(key: int,item: Dictionary,pos: Vector3,start: Vector3) -> void:
-	update_bundle(crew.round_id,key,item,pos,start)
+func publish(key: String,item: Dictionary,pos: Vector3,start: Vector3) -> void:
+	update_ground(crew.round_id,key,item,pos,start)
 	for id in packs:
-		update_bundle.rpc_id(id,crew.round_id,key,item,pos,start)
+		update_ground.rpc_id(id,crew.round_id,key,item,pos,start)
 
 @rpc("authority","call_remote","reliable")
-func update_bundle(generation: int,key: int,item: Dictionary,pos: Vector3,start: Vector3) -> void:
+func update_ground(generation: int,key: String,item: Dictionary,pos: Vector3,start: Vector3) -> void:
 	if generation!=crew.round_id:
 		return
-	if bag.bundle_id==key:
-		bag.cargo = item
-		bag.context = -1
-		bag.dragging = -1
-		if item.is_empty():
-			bag.bundle_id = 0
-		bag.queue_redraw()
 	if item.is_empty():
-		if bundles.has(key):
-			bundles[key].model.queue_free()
-			bundles.erase(key)
-		if bag.nearby==key:
-			bag.nearby = 0
-			bag.hud.queue_redraw()
-	elif bundles.has(key):
-		bundles[key].item = item
+		if not key.begins_with("drop:"):
+			collected[key] = true
+		drops.erase(key)
+		remove_item(key)
+		refresh_nearby()
 	else:
-		bundles[key] = {"item":item,"pos":pos,"model":make_bundle(start,pos)}
+		drops[key] = true
+		spawn_item(key,item,pos,start)
+
+func remove_item(key: String) -> void:
+	if ground.has(key):
+		ground[key].model.queue_free()
+		ground.erase(key)
+	if bag.nearby==key:
+		bag.nearby = ""
+		bag.hud.queue_redraw()
 
 func landing(pawn: Node3D) -> Vector3:
 	var space := pawn.get_world_3d().direct_space_state
@@ -137,79 +234,75 @@ func landing(pawn: Node3D) -> Vector3:
 
 func _physics_process(_dt: float) -> void:
 	bag.hud.visible = crew.world.spawned and not crew.panel.visible and not bag.visible
-	var nearest := 0
+	refresh_nearby()
+
+func refresh_nearby() -> void:
+	var nearest := ""
 	var limit := REACH
-	for key in bundles:
-		var distance: float = crew.me.position.distance_to(bundles[key].pos)
+	for key in ground:
+		var distance: float = crew.me.position.distance_to(ground[key].pos)
 		if distance<limit:
 			nearest = key
 			limit = distance
 	if bag.nearby!=nearest:
 		bag.nearby = nearest
+		bag.prompt = ground[nearest].item.name if nearest else ""
 		bag.hud.queue_redraw()
-	if bag.bundle_id and crew.me.position.distance_to(bundles[bag.bundle_id].pos)>REACH:
-		crew.close_inventory()
 
-func make_bundle(start: Vector3,pos: Vector3) -> Node3D:
-	var pouch := Node3D.new()
-	add_child(pouch)
-	var sack := MeshInstance3D.new()
-	sack.mesh = cloth_mesh()
-	pouch.add_child(sack)
-	var cord := StandardMaterial3D.new()
-	cord.albedo_color = Color("57331b")
-	for y in [.308,.328]:
-		var loop := MeshInstance3D.new()
-		var rope := TorusMesh.new()
-		rope.inner_radius = .071
-		rope.outer_radius = .099
-		loop.mesh = rope
-		loop.material_override = cord
-		loop.position.y = y
-		pouch.add_child(loop)
-	for side in [-1,1]:
-		var tail := MeshInstance3D.new()
-		var strand := CapsuleMesh.new()
-		strand.radius = .011
-		strand.height = .17
-		tail.mesh = strand
-		tail.material_override = cord
-		tail.position = Vector3(side*.04,.266,.143)
-		tail.rotation = Vector3(-.89,0,side*.58)
-		pouch.add_child(tail)
-	pouch.rotation.y = atan2(start.x-pos.x,start.z-pos.z)
-	pouch.position = start
+
+func spawn_item(key: String,item: Dictionary,pos: Vector3,start: Vector3) -> void:
+	if not models.has(item.name):
+		models[item.name] = build_model(item)
+	var model := Node3D.new()
+	for part in models[item.name]:
+		var visual := MeshInstance3D.new()
+		visual.mesh = part[0]
+		visual.position = part[1]
+		visual.rotation.z = part[2]
+		visual.visibility_range_end = 72.
+		model.add_child(visual)
+	model.rotation.y = float(hash(key)%628)*.01
+	add_child(model)
+	model.position = start
 	if start!=pos:
-		pouch.create_tween().tween_method(func(t: float):
-			pouch.position = start.lerp(pos,t)+Vector3.UP*1.65*t*(1.-t),0.,1.,.42)
-	return pouch
+		model.create_tween().tween_method(func(t: float):
+			model.position = start.lerp(pos,t)+Vector3.UP*1.65*t*(1.-t),0.,1.,.42)
+	ground[key] = {"item":item,"model":model,"pos":pos}
 
-func cloth_mesh() -> ArrayMesh:
-	# Cross sections give the tied neck deep pleats and a flared, uneven rim.
-	var profile := [Vector3(0,0,0),Vector3(.17,.005,.04),Vector3(.24,.075,.045),
-		Vector3(.225,.165,.09),Vector3(.158,.247,.14),Vector3(.081,.31,.08),
-		Vector3(.081,.33,.08),Vector3(.142,.412,.23),Vector3(.096,.395,.18),Vector3(0,.341,0)]
-	var cloth := SurfaceTool.new()
-	cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const STEPS := 48
-	for row in profile.size():
-		var ring: Vector3 = profile[row]
-		for i in STEPS:
-			var angle := TAU*i/STEPS
-			var fold := sin(8.*angle+ring.y*3.)+.45*cos(5.*angle)
-			var radius := ring.x*(1.+fold*ring.z)
-			var y := ring.y+(.023*cos(6.*angle) if row in [7,8] else 0.)
-			var shade := .82+.13*fold if row<8 else .48
-			cloth.set_color(Color("ad7139")*Color(shade,shade,shade))
-			cloth.add_vertex(Vector3(radius*cos(angle),y,radius*sin(angle)*.9))
-			if row>0:
-				var a := (row-1)*STEPS+i
-				var b := (row-1)*STEPS+(i+1)%STEPS
-				for index in [a,b,a+STEPS,b,b+STEPS,a+STEPS]:
-					cloth.add_index(index)
-	cloth.generate_normals()
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.roughness = 1.
-	cloth.set_material(material)
-	return cloth.commit()
+func build_model(item: Dictionary) -> Array:
+	var parts := []
+	match item.name:
+		"Rock":
+			var stone := SphereMesh.new()
+			stone.radial_segments = 7
+			stone.rings = 3
+			stone.radius = .165
+			stone.height = .207
+			stone.material = finish("78736b")
+			parts.append([stone,Vector3(0,.067,0),.13])
+		"Stick":
+			parts.append(segment(.71,.035,.022,"774325",Vector3(0,.04,0),PI*.5))
+			parts.append(segment(.25,.021,.013,"875330",Vector3(-.13,.098,0),PI*.34))
+			parts.append(segment(.024,.025,.023,"deb77d",Vector3(.35,.04,0),PI*.5))
+		_:
+			parts.append(segment(.24,.085,.085,"287362",Vector3(0,.12,0),0.))
+			parts.append(segment(.07,.085,.035,"287362",Vector3(0,.275,0),0.))
+			parts.append(segment(.10,.035,.035,"346e5c",Vector3(0,.36,0),0.))
+			parts.append(segment(.045,.032,.036,"bd8143",Vector3(0,.43,0),0.))
+			parts.append(segment(.118,.086,.086,"f3d28c",Vector3(0,.13,0),0.))
+			parts.append(segment(.018,.087,.087,"973718",Vector3(0,.13,0),0.))
+	return parts
+
+func finish(color: String) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(color)
+	return mat
+
+func segment(length: float,bottom: float,top: float,color: String,pos: Vector3,angle: float) -> Array:
+	var shape := CylinderMesh.new()
+	shape.radial_segments = 10
+	shape.bottom_radius = bottom
+	shape.top_radius = top
+	shape.height = length
+	shape.material = finish(color)
+	return [shape,pos,angle]

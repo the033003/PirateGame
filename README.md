@@ -13,9 +13,9 @@ Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is au
 
 Press **N** or **F6** while playing to load the next seed. Hold Shift with either key to go back. The displayed seed can also be set on Main in the editor. This test control discards the current world and resets flight. The generator levels a small landing area and the player waits for a dry terrain hit before controls resume.
 
-Press **Tab** after landing to open the inventory. Scroll the mouse wheel to select a glowing hotbar slot. Drag items between the pack and hotbar, or release outside the grid to cancel. Right-click an item to equip it in the selected slot, use it, drop it or inspect its details. Using the bottle opens the note. The Craft, Map and Quests ribbons are hover previews only.
+Press **Tab** after landing to open the inventory. Scroll the mouse wheel to select a glowing hotbar slot. Drag items between the pack and hotbar. Releasing outside both throws the whole stack onto the ground. Releasing between slots cancels the drag. Right-click an item to equip it in the selected slot, use it, drop it or inspect its details. Using the bottle opens the note. The Craft, Map and Quests ribbons are hover previews only.
 
-Press **E** near a dropped bundle to open it. Drag the contents into your pack or hotbar. Tab closes the inventory and Escape backs out of the current menu. The host manages item transfers and bundles for the crew. Each new world starts with a fresh inventory and one bottle per player.
+Press **E** to collect the nearest loose rock, stick or dropped item. Pickup notices show quantities at the upper right. **Sort** combines matching material stacks and puts quest items and valuables first, followed by usable items, then crafting materials and other non-usables. It leaves hotbar assignments alone. Tab closes the inventory and Escape backs out of the current menu. The host manages pickups for the crew. Each new world starts with a fresh inventory and one valuable bottle per player.
 
 ## Playing together on a LAN
 

@@ -1,13 +1,18 @@
 extends Control
 
 signal close_requested
-signal transfer(source: int, target: int, bundle_id: int)
+signal transfer(source: int, target: int)
+signal sort_requested
 
 const COLUMNS := 6
 const ROWS := 4
 const PACK := COLUMNS*ROWS
 const BAR := 6
-const BUNDLE := PACK+BAR
+const TOTAL := PACK+BAR
+const TAKE := -2
+const SORT := -3
+const ROCK := {"name":"Rock","description":"A smooth stone for crafting.","category":"Crafting","stack":true}
+const STICK := {"name":"Stick","description":"A dry branch for crafting.","category":"Crafting","stack":true}
 const DROP := -1
 const PITCH := 110
 const GRID := Vector2(95,120)
@@ -16,7 +21,7 @@ const INK := Color("392519")
 const RED := Color("943820")
 const BOTTLE := {
 	"name":"Message in a bottle", "description":"LMAO! You are lost!",
-	"use":"read", "info":"A corked glass bottle containing a rolled note."
+	"category":"Valuable", "use":"read", "info":"A corked glass bottle containing a rolled note."
 }
 const ACTIONS := ["Equip","Use","Drop","Info"]
 const TABS := ["CRAFT","MAP","QUESTS"]
@@ -25,9 +30,9 @@ const COLORS := [Color("ad382c"),Color("366c47"),Color("e7b63c")]
 var items: Array[Dictionary] = []
 var hotbar: Array[Dictionary] = []
 var selected := 0
-var bundle_id := 0
-var cargo := {}
-var nearby := 0
+var nearby := ""
+var prompt := ""
+var notices: Array[Dictionary] = []
 var hovered := -1
 var dragging := -1
 var context := -1
@@ -62,7 +67,8 @@ func reset() -> void:
 		hotbar.append({})
 	items[0] = BOTTLE
 	selected = 0
-	nearby = 0
+	nearby = ""
+	notices.clear()
 	dismiss()
 
 func dismiss() -> void:
@@ -70,8 +76,6 @@ func dismiss() -> void:
 	hovered = -1
 	context = -1
 	message = ""
-	bundle_id = 0
-	cargo = {}
 	extension.fill(0.)
 	mouse_default_cursor_shape = CURSOR_ARROW
 	hide()
@@ -81,15 +85,11 @@ func origin() -> Vector2:
 	return ((size-PAPER)*.5).round()-Vector2(0,45)
 
 func slot(index: int) -> Rect2:
-	if index==BUNDLE:
-		return Rect2(origin()+Vector2(-176,285),Vector2.ONE*100)
 	if index>=PACK:
 		return Rect2(Vector2(size.x*.5-BAR*45+5+(index-PACK)*90,size.y-102),Vector2.ONE*80)
 	return Rect2(origin()+GRID+Vector2(index%COLUMNS,floori(float(index)/COLUMNS))*PITCH,Vector2.ONE*100)
 
 func item_at(index: int) -> Dictionary:
-	if index==BUNDLE:
-		return cargo
 	return hotbar[index-PACK] if index>=PACK else items[index]
 
 func select_slot(index: int) -> void:
@@ -119,19 +119,16 @@ func action(which: int) -> void:
 		return
 	match ACTIONS[which]:
 		"Equip":
-			if source>=PACK and source<BUNDLE:
+			if source>=PACK:
 				select_slot(source-PACK)
 			else:
-				transfer.emit(source,PACK+selected,bundle_id)
+				transfer.emit(source,PACK+selected)
 		"Use":
 			match item.get("use",""):
 				"read": show_text("A note from the sea",item.description)
 				_: show_text(item.name,"This item cannot be used.")
 		"Drop":
-			if source==BUNDLE:
-				show_text("Bundle","Already on the ground.")
-			else:
-				transfer.emit(source,DROP,bundle_id)
+			transfer.emit(source,DROP)
 		"Info":
 			show_text(item.name,item.get("info",item.description))
 
@@ -141,7 +138,22 @@ func menu_row(i: int) -> Rect2:
 func ribbon(i: int) -> Rect2:
 	return Rect2(origin()+Vector2(PAPER.x-8,135+i*90),Vector2(144+extension[i],60))
 
+func sort_box() -> Rect2:
+	return Rect2(origin()+Vector2(601,55),Vector2(104,43))
+
+func notify_player(text: String) -> void:
+	notices.push_front({"text":text,"time":2.4})
+	if notices.size()>4:
+		notices.pop_back()
+	hud.queue_redraw()
+
 func _process(dt: float) -> void:
+	if not notices.is_empty():
+		for notice in notices:
+			notice.time-=dt
+		while not notices.is_empty() and notices.back().time<=0.:
+			notices.pop_back()
+		hud.queue_redraw()
 	if not visible:
 		return
 	for i in TABS.size():
@@ -154,6 +166,7 @@ func _process(dt: float) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouse:
 		return
+	var was_over_sort := sort_box().has_point(pointer)
 	pointer = event.position
 	var click: bool = event is InputEventMouseButton and event.pressed
 	if not message.is_empty():
@@ -169,10 +182,11 @@ func _gui_input(event: InputEvent) -> void:
 			context = -1
 		queue_redraw()
 		return
+	var over_sort := sort_box().has_point(pointer)
 	var over_close := pointer.distance_to(origin()+Vector2(770,94))<23.
 	var previous := hovered
 	hovered = -1
-	for i in range(BUNDLE+int(bundle_id!=0)):
+	for i in TOTAL:
 		if slot(i).has_point(pointer):
 			hovered = i
 			break
@@ -183,6 +197,9 @@ func _gui_input(event: InputEvent) -> void:
 		menu_pos = pointer.min(size-Vector2(178,190))
 	elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
+			if over_sort:
+				sort_requested.emit()
+				return
 			if over_close:
 				close_requested.emit()
 				return
@@ -190,13 +207,23 @@ func _gui_input(event: InputEvent) -> void:
 				dragging = hovered
 		elif dragging>=0:
 			if hovered>=0 and hovered!=dragging:
-				transfer.emit(dragging,hovered,bundle_id)
+				transfer.emit(dragging,hovered)
+			elif hovered<0 and outside_inventory(pointer):
+				transfer.emit(dragging,DROP)
 			dragging = -1
-	mouse_default_cursor_shape = CURSOR_POINTING_HAND if over_close or occupied else CURSOR_ARROW
+	mouse_default_cursor_shape = CURSOR_POINTING_HAND if over_sort or over_close or occupied else CURSOR_ARROW
 	if dragging>=0:
 		mouse_default_cursor_shape = CURSOR_DRAG
-	if previous!=hovered or dragging>=0 or event is InputEventMouseButton:
+	if previous!=hovered or over_sort!=was_over_sort or dragging>=0 or event is InputEventMouseButton:
 		queue_redraw()
+
+func outside_inventory(point: Vector2) -> bool:
+	if Rect2(origin(),PAPER).grow(5).has_point(point):
+		return false
+	for i in TABS.size():
+		if ribbon(i).has_point(point):
+			return false
+	return not slot(PACK).merge(slot(TOTAL-1)).grow(5).has_point(point)
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -291,6 +318,29 @@ func bottle(center: Vector2, canvas: Control, scale_factor := 1.) -> void:
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
+func icon(item: Dictionary,center: Vector2,canvas: Control,factor := 1.) -> void:
+	canvas.draw_set_transform(center,0.,Vector2.ONE*factor)
+	match item.name:
+		"Rock":
+			var shape := PackedVector2Array([Vector2(-36,10),Vector2(-23,-16),Vector2(1,-29),Vector2(28,-17),Vector2(37,11),Vector2(18,26),Vector2(-22,24),Vector2(-36,10)])
+			canvas.draw_colored_polygon(shape,Color("736f67"))
+			canvas.draw_colored_polygon(PackedVector2Array([shape[0],shape[1],shape[2],shape[3],Vector2(7,2)]),Color("bfb8a6"))
+			canvas.draw_polyline(shape,INK,3,true)
+			canvas.draw_polyline(PackedVector2Array([shape[0],Vector2(7,2),shape[5]]),Color("514a43"),2,true)
+		"Stick":
+			for width in [13,8]:
+				var color := INK if width==13 else Color("ac6836")
+				canvas.draw_line(Vector2(-30,32),Vector2(29,-33),color,width,true)
+				canvas.draw_line(Vector2(-4,3),Vector2(24,0),color,width-3,true)
+			canvas.draw_line(Vector2(-30,32),Vector2(-26,28),Color("ebbc76"),8,true)
+		_:
+			bottle(center,canvas,factor)
+	canvas.draw_set_transform(Vector2.ZERO)
+	if item.get("count",1)>1:
+		var p := center+Vector2(25,27)*factor
+		canvas.draw_rect(Rect2(p-Vector2(20,13),Vector2(40,26)),INK)
+		canvas.draw_string(title,p+Vector2(-20,7),str(item.count),HORIZONTAL_ALIGNMENT_CENTER,40,19,Color("ffedbc"))
+
 func draw_hotbar() -> void:
 	var canvas: Control = self if visible else hud
 	for i in BAR:
@@ -302,12 +352,19 @@ func draw_hotbar() -> void:
 		canvas.draw_rect(box,Color("ffdd73") if selected==i else Color("c49d65"),false,3)
 		canvas.draw_rect(box.grow(-6),Color("966838"),false,1)
 		if not hotbar[i].is_empty() and dragging!=PACK+i:
-			bottle(box.get_center(),canvas,.76)
+			icon(hotbar[i],box.get_center(),canvas,.76)
 		canvas.draw_string(title,box.position+Vector2(8,20),str(i+1),HORIZONTAL_ALIGNMENT_LEFT,-1,16,INK if selected==i or hovered==PACK+i else Color("ffe4aa"))
+	if not visible:
+		for i in notices.size():
+			var notice := notices[i]
+			var alpha := minf(1.,notice.time*2.5)
+			var pos := Vector2(size.x*.71,size.y*.18+i*37)
+			hud.draw_string_outline(title,pos,notice.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25,6,Color(0.12,.07,.02,alpha))
+			hud.draw_string(title,pos,notice.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25,Color(1.,.9,.63,alpha))
 	if nearby and not visible:
-		var prompt := Rect2(Vector2(size.x*.5-124,size.y-168),Vector2(248,46))
-		hud.draw_rect(prompt,Color("291b11eb"))
-		hud.draw_string(title,prompt.position+Vector2(0,31),"[E]   Open bundle",HORIZONTAL_ALIGNMENT_CENTER,248,23,Color("ffe1a5"))
+		var prompt_box := Rect2(Vector2(size.x*.5-190,size.y-168),Vector2(380,46))
+		hud.draw_rect(prompt_box,Color("291b11eb"))
+		hud.draw_string(title,prompt_box.position+Vector2(0,31),"[E]   Pick up "+prompt,HORIZONTAL_ALIGNMENT_CENTER,380,23,Color("ffe1a5"))
 
 func _draw() -> void:
 	rng.seed = 418
@@ -324,29 +381,26 @@ func _draw() -> void:
 			draw_dashed_line(a+Vector2(5,y),Vector2(b.x-10,a.y+y),Color("fff4c599"),1.5,5)
 		draw_string(title,a+Vector2(0,38),TABS[i],HORIZONTAL_ALIGNMENT_CENTER,r.size.x-10,22,INK if i==2 else Color("fff0cb"))
 	parchment(o)
-	if bundle_id:
-		var panel := slot(BUNDLE).grow_individual(38,64,38,30)
-		draw_rect(panel,Color("e5c183"))
-		frame(panel.grow(-6),INK,2)
-		draw_string(title,panel.position+Vector2(0,42),"BUNDLE",HORIZONTAL_ALIGNMENT_CENTER,176,24,INK)
-	for i in range(BUNDLE+int(bundle_id!=0)):
-		if i>=PACK and i<BUNDLE:
-			continue
+	var button := sort_box()
+	draw_rect(button,RED if button.has_point(pointer) else INK)
+	frame(button.grow(-4),Color("ddb878"),1)
+	draw_string(title,button.position+Vector2(0,29),"SORT",HORIZONTAL_ALIGNMENT_CENTER,button.size.x,21,Color("ffe9bb"))
+	for i in PACK:
 		var box := slot(i)
 		draw_rect(box,Color("fff3b8ce") if i==hovered else Color("68350813"))
 		frame(box,RED if i==hovered else INK,3.5 if i==hovered else 2.4)
 		frame(box.grow(-4),Color("55351966"),1)
 		if i!=dragging and not item_at(i).is_empty():
-			bottle(box.get_center(),self)
+			icon(item_at(i),box.get_center(),self)
 	draw_hotbar()
 	var item := item_at(hovered) if hovered>=0 and dragging<0 else {}
 	if item.is_empty():
-		draw_string(script_font,o+Vector2(0,602),"Drag to move   ·   Right-click for actions   ·   Tab to close",HORIZONTAL_ALIGNMENT_CENTER,840,24,INK)
+		draw_string(script_font,o+Vector2(0,602),"Drag outside to drop   ·   Right-click for actions   ·   Tab to close",HORIZONTAL_ALIGNMENT_CENTER,840,24,INK)
 	else:
-		draw_string(title,o+Vector2(0,584),item.name,HORIZONTAL_ALIGNMENT_CENTER,840,23,RED)
+		draw_string(title,o+Vector2(0,584),item.name+"   ·   "+item.category,HORIZONTAL_ALIGNMENT_CENTER,840,23,RED)
 		draw_string(script_font,o+Vector2(0,614),item.description,HORIZONTAL_ALIGNMENT_CENTER,840,26,INK)
-	if dragging>=0:
-		bottle(pointer,self)
+	if dragging>=0 and not item_at(dragging).is_empty():
+		icon(item_at(dragging),pointer,self)
 	if context>=0:
 		for i in ACTIONS.size():
 			var row := menu_row(i)

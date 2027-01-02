@@ -18,6 +18,7 @@ var tufts: Array[Transform3D] = []
 var trees: Array[Transform3D] = []
 var offset := Vector3.ZERO
 var style := 0
+var pickups: Array[Vector3] = []
 var spawn := Vector3.ZERO
 
 func generate(key: int, home: bool) -> void:
@@ -267,6 +268,7 @@ func build_mesh(key: int) -> void:
 		var size: Vector3 = t.basis.get_scale()
 		return Vector2(delta.x,delta.z).length()>3.0+maxf(size.x,size.z)*1.6)
 	geology.build(stones,heights,N,STEP,key)
+	scatter_pickups(key)
 	clear_covered_roots()
 	trees = trees.filter(func(t): return t.origin.distance_to(spawn)>6)
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -274,6 +276,23 @@ func build_mesh(key: int) -> void:
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_INDEX] = indices(1)
 	lods = {0.48:indices(2), 1.35:indices(4), 3.2:indices(8)}
+
+func scatter_pickups(key: int) -> void:
+	# Use a separate stream so pickup density never changes trees or geology.
+	var stream := RandomNumberGenerator.new()
+	stream.seed = key ^ 58213
+	for z in range(5,N-6,6):
+		for x in range(5,N-6,6):
+			var gx := x+stream.randi_range(0,4)
+			var gz := z+stream.randi_range(0,4)
+			var i := gz*N+gx
+			if heights[i]<1.35 or heights[i]>14.:
+				continue
+			if absf(heights[i-1]-heights[i+1])+absf(heights[i-N]-heights[i+N])>.95:
+				continue
+			var p := Vector3(gx*STEP-HALF_SIZE,heights[i],gz*STEP-HALF_SIZE)
+			if p.distance_to(spawn)>5.:
+				pickups.append(p)
 
 # Index only nearby rocks for each plant. Root positions are in island space.
 func clear_covered_roots() -> void:
@@ -300,6 +319,7 @@ func clear_covered_roots() -> void:
 				if local.y<1.14 and Vector2(local.x,local.z).length_squared()<1.27:
 					return false
 		return true
+	pickups = pickups.filter(func(p): return exposed.call(Transform3D(Basis.IDENTITY,p)))
 	trees = trees.filter(exposed)
 	canopies = canopies.filter(exposed)
 	bushes = bushes.filter(exposed)

@@ -92,6 +92,7 @@ func refresh(cell: Vector2i) -> void:
 	$Ocean.set_coast(active.get(cell))
 	for c in active.keys():
 		if Vector2i(c).distance_squared_to(cell)>8 and not extra_cells.has(c):
+			crew.loot.unload_cell(c)
 			$Ocean.unregister_coast(c)
 			active[c].queue_free()
 			active.erase(c)
@@ -167,6 +168,7 @@ func install(c: Vector2i, data: Island) -> void:
 	add_batch(land,grass,data.tufts)
 	add_child(land)
 	active[c] = land
+	crew.loot.populate(c,land,data)
 	$Ocean.register_coast(c,land.position,data.heights)
 	if c==focus:
 		$Ocean.set_coast(land)
