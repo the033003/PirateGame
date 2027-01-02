@@ -13,6 +13,8 @@ Use WASD and the mouse to explore. Shift sprints, Space jumps and swimming is au
 
 ## Building a ship in solo play
 
+A test boat faces out to sea off the starting beach. Swim to the stern net and hold **W** to climb onto the deck. Press **E** at the wheel and hold **W** to unfurl the sail. Placing a new deck on land replaces the test boat until you modify it.
+
 Press **Tab** and choose **Build**. Select a blueprint or Remove piece. Left-click a green preview to place it. Right-click or press Escape to stow the mallet.
 
 - **Raft** — Start with a deck on dry sand. R rotates it. The chevrons point toward the bow. Aim near an edge to extend the deck.
@@ -58,8 +60,8 @@ Clone https://github.com/the033003/PirateGame with a GitHub account granted writ
 Change world_seed on Main to explore another archipelago. The same Godot version, generator revision, seed and cell coordinates are needed to reproduce terrain. Changing the generator can move saved landmarks. World edits and persistence are future work.
 
 - archipelago.gd creates two to four islands per 3 by 3 region, with a central island and satellites arranged along a bending axis. Empty cells cost no terrain jobs. world.gd prioritizes nearby 790 m cells, runs two worker jobs at most and installs one completed island per frame. It streams up to 21 requested cells with an eviction buffer of up to 25 local cells plus occupied crew cells and the landing cell. Geometry, heightmap collisions and batched decorations belong to each cell.
-- island.gd produces 305 by 305 samples at 2 m spacing. Each island reserves room for a 20 m sandy shelf and a 104 m curved descent measured along the procedural coast profile. The outer slope flattens just below the shared seabed at 56 m depth. world.gd recentres the visible floor on the local streaming cell and uses an infinite physics plane for all players, including in empty cells. Bent chains, domain warping and variable uplift define the relief. A downhill runoff pass incises and deposits sediment. This is a simplified model without lake simulation. Terrain has three coarser index buffers. Heightfields cannot represent caves or overhangs. Vegetation remains visual only. The shared palm, canopy, understory and grass meshes are generated at startup. Plant roots use seeded offsets and sample the terrain triangles.
-- outcrop.gd builds individually capped, overlapping stone shells in the island worker. Each bottom cap sits below the minimum height of the terrain cells under its footprint. world.gd creates one static triangle collider per rocky island from the rendered rock mesh. Keep displacement in the generator so physics follows the visible surface.
+- island.gd produces 305 by 305 samples at 2 m spacing. Each island reserves room for a 20 m sandy shelf and a 104 m curved descent measured along the procedural coast profile. The outer slope flattens just below the shared seabed at 56 m depth. world.gd recentres the visible floor on the local streaming cell and uses an infinite physics plane for all players, including in empty cells. Bent chains, domain warping and variable uplift define the relief. A downhill runoff pass incises and deposits sediment. This is a simplified model without lake simulation. Terrain has three coarser index buffers. Heightfields cannot represent caves or overhangs. Vegetation uses shared Blender meshes with wind, cutout leaves and separate tree stumps. Trunk spacing keeps bushes clear of roots. Plant roots use seeded offsets and sample the terrain triangles.
+- outcrop.gd builds individually capped, overlapping stone shells in the island worker. Each bottom cap sits below the minimum height of the terrain cells under its footprint. island_resources.gd creates one static triangle collider per rocky island from the rendered rock mesh. Keep displacement in the generator so physics follows the visible surface.
 - scenes/ocean uses six Gerstner waves and a camera-following grid. The shader and CPU sampler share a clock. For future hull physics, get_wave_height samples undisplaced XZ coordinates. Account for horizontal displacement when precise contact matters.
 - Six profiles cover sheltered islands, broken reefs, steep spines, hooks, atolls and table islands. The ocean and controller derive from PirateTest. The occupied cell shares its collision samples with the ocean for shoaling and swash. The 8.8 second shoreline cycle includes a shorter advance, brief crest and longer return. Two smaller spilling fronts travel up the underwater slope per cycle. The first adds up to 19 cm of lift at the default settings. Adjust breaker_height on Ocean to tune this. Other cells use scene depth. The crest, foam and spray approximate spilling waves without a fluid simulation.
 
@@ -71,6 +73,24 @@ The checked-in textures are sufficient to play or export. To regenerate them fro
 
 [MapSynth](https://github.com/xirtus/Mapsynth/tree/4b2b4022cc9e6c66f907776ca4c65d90fd8e9e4d) is an MPL-2.0 build tool. We bake its coast_sand_01, grass_ground, rock_face and bark_willow presets offline at 512 square. The forest_leaves_03 preset is downsampled to 256 square and tinted as foliage. The game contains generated maps only. Each surface uses one RGB albedo and one linear RGB texture holding OpenGL normal XY and roughness. Keep normal map detection off on packed maps to preserve blue. Godot generates mipmaps and compresses for desktop. The toolchain, temporary images and checkout stay out of exports.
 
+### Ship assets
+
+The base ship uses plain working timber, tarred wales, dark iron, hemp and undyed sailcloth. Keep insignia and decorative trim out of the base meshes. The rounded shell and stays are generated in `hull.gd` to follow the deck footprint. `ship.gd` shares the imported meshes and material across placements and keeps collision volumes separate.
+
+The runtime files live in `art/ship`. Rebuild from the project root with Blender 5.2, Python with NumPy and Pillow, and Godot 4.8. The icon bake needs a graphics device.
+
+```sh
+python tools/ship_maps.py
+blender --background --factory-startup --python-exit-code 1 --python tools/ship_art.py
+godot --headless --import
+godot --script tools/ship_icons.gd
+godot --headless --import
+```
+
+The Blender script writes the GLB and a spaced-out editable object library in `build/shipwright.blend`. Regeneration replaces both files. Use the script for repeatable edits. The engine applies the material in `finish.gdshader`. RGB vertex color supplies the linear tint and alpha selects oak (1), iron (.75), canvas (.5) or hemp (.25). The linear textures pack value, normal X, normal Y and roughness in RGBA. Their weathering uses the existing MapSynth willow and coast sand bakes. Retain the texture import settings when rebaking.
+
+Construction references include [wooden shipbuilding](https://upload.wikimedia.org/wikipedia/commons/a/ae/Wooden_ship-building.pdf#page=68) for the planks, deck beams, pillars and rails, [shipboard ladders](https://www.maritime.org/doc/nstm/ch600-3.pdf#page=16) for the stair structure, and Royal Museums Greenwich for [the wheel](https://www.rmg.co.uk/collections/objects/rmgc-object-18540), [mast](https://www.rmg.co.uk/collections/objects/rmgc-object-2299) and [reef ties](https://www.rmg.co.uk/collections/objects/rmgc-object-1196337). The [boarded crate](https://historicodessa.org/collections/museum/trunk-or-crate-1971-1464) and [boarding net](https://www.seacontractor.com/PRODUCTS/OTHERS-NETTING/SCS-SCRAMBLE-NET) informed the cargo and net construction. These are visual references across periods. The game pieces keep their original grid dimensions.
+
 ## Verification and export
 
 Run from the repository root with Godot 4.8 on PATH. Substitute the local console executable for godot as needed.
@@ -80,6 +100,9 @@ godot --headless --import
 godot --headless --script tools/test_movement.gd
 godot --headless --script tools/test_inventory.gd
 godot --headless --script tools/test_ship.gd
+godot --headless --script tools/test_ship_art.gd
+godot --script tools/test_wake.gd
+godot --headless --script tools/test_mast_jump.gd
 python tools/test_sessions.py
 godot --headless --script check.gd
 godot --resolution 1280x720 --script check.gd
@@ -95,3 +118,13 @@ The session runner starts a host and guests in separate processes on loopback UD
 The graphical check saves aerial, water and player views to user://view0.png through view7.png, including two phases at one shoreline, a grove and two cliff angles. The tests cover ground contact, swimming, streaming, exact height regeneration and additional seed boundaries. The layout test covers 289 regions. Headless tests switch seeds in both directions, exercise rapid reloads and regenerate 27 cells in reverse order and compare terrain, rock geometry and scatter signatures. Each shell is checked for paired directed edges, sphere topology, positive volume, buried foot vertices and clearance from spawn. The player capsule is swept into a cliff and dropped onto a beach rock. Append `-- --profile-coast` to the graphical check to time 120 rendered frames after warmup.
 
 Create build/ before exporting. Install matching 4.8 release templates for a standalone Windows build. Run `godot --headless --export-release "Windows Desktop" build/PirateGame.exe`. Ship the executable and data pack together. Measure both the final ZIP and extracted directory against the 500 MB compressed target and 1 GB preferred installed budget. The pack alone excludes the engine.
+
+## Island art and gathering
+
+The runtime assets live in `art/island`. To rebuild from the project root, run `python tools/island_leaves.py` and `python tools/island_stone.py` with Pillow and NumPy installed, then `blender --background --factory-startup --python-exit-code 1 --python tools/island_art.py` with Blender 5.2. Reimport the project in Godot. The Blender script also writes an editable layout to `build/windward.blend`. Regenerating replaces that file. The GLB carries geometry and vertex data. Godot assigns the materials. Keep vertex alpha intact because it selects bark, end grain, grass and foliage and sets wind strength.
+
+Each loaded island has a `Resources` child. Its `targets` dictionary uses world seed, cell, kind and placement index. IDs repeat when streaming the same generator version. Version any future saves if placement order changes. A target's `frame` is island-local. For trees it marks the cut and the pivot of `target.top` for a falling trunk. Use `set_harvested(id, true)` to swap a continuous tree for its stump or hide a shrub and `false` to restore it. No per-plant physics bodies are created.
+
+For hits on `RockFaces/RockCollision`, pass the ray hit's face index to `rock_at_face`. An empty ID indicates permanent terrain or an invalid hit. Changing one stone rebuilds the island's shared collision, so batch frequent edits before adding mining at scale. Harvest state lasts for the loaded cell only. Gathering actions, rewards, networking and saved depletion belong to the future gameplay system.
+
+Run `godot --script tools/test_island_art.gd` with a graphics device for instance and collision checks and `godot --headless --script check.gd` for procedural generation.

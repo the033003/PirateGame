@@ -1,6 +1,7 @@
 extends Node3D
 
 const Island := preload("res://island.gd")
+const Resources = preload("res://island_resources.gd")
 const Layout := preload("res://archipelago.gd")
 const SPACING := Layout.SPACING
 @export var charge_ship_materials := false
@@ -9,11 +10,6 @@ var active := {}
 var jobs := {}
 var seabed := MeshInstance3D.new()
 var terrain := ShaderMaterial.new()
-var palm: ArrayMesh
-var rock := ShaderMaterial.new()
-var shrub: ArrayMesh
-var grass: ArrayMesh
-var canopy: ArrayMesh
 var spawned := false
 var focus := Vector2i(99999,99999)
 var crew := preload("res://crew.gd").new()
@@ -31,10 +27,10 @@ func _ready() -> void:
 	terrain.shader = preload("res://terrain.gdshader")
 	terrain.set_shader_parameter("grass",preload("res://textures/grass_ground.png"))
 	terrain.set_shader_parameter("sand",preload("res://textures/coast_sand_01.png"))
-	terrain.set_shader_parameter("rock",preload("res://textures/rock_face.png"))
+	terrain.set_shader_parameter("rock",preload("res://art/island/limestone.png"))
 	terrain.set_shader_parameter("grass_surface",preload("res://textures/grass_ground_surface.png"))
 	terrain.set_shader_parameter("sand_surface",preload("res://textures/coast_sand_01_surface.png"))
-	terrain.set_shader_parameter("rock_surface",preload("res://textures/rock_face_surface.png"))
+	terrain.set_shader_parameter("rock_surface",preload("res://art/island/limestone_surface.png"))
 	# The island slopes sink slightly into this plane to avoid coplanar faces.
 	var plane := PlaneMesh.new()
 	plane.size = Vector2.ONE*10000.
@@ -51,13 +47,7 @@ func _ready() -> void:
 	floor_body.position.y = Island.FLOOR_Y
 	floor_body.add_child(floor_shape)
 	add_child(floor_body)
-	rock.shader = preload("res://scatter.gdshader")
-	rock.set_shader_parameter("stone_map",preload("res://textures/rock_face.png"))
-	rock.set_shader_parameter("surface_map",preload("res://textures/rock_face_surface.png"))
-	palm = preload("res://palm.gd").new().create("palm")
-	shrub = preload("res://palm.gd").new().create("understory")
-	grass = preload("res://palm.gd").new().create("grass")
-	canopy = preload("res://palm.gd").new().create("canopy")
+
 	banner.position = Vector2(24,22)
 	banner.add_theme_font_size_override("font_size",22)
 	banner.add_theme_constant_override("outline_size",6)
@@ -165,11 +155,10 @@ func install(c: Vector2i, data: Island) -> void:
 	body.scale = Vector3(Island.STEP,1,Island.STEP)
 	body.add_child(col)
 	land.add_child(body)
-	add_batch(land,palm,data.trees)
-	add_geology(land,data)
-	add_batch(land,shrub,data.bushes)
-	add_batch(land,canopy,data.canopies)
-	add_batch(land,grass,data.tufts)
+	var resources := Resources.new()
+	resources.name = "Resources"
+	land.add_child(resources)
+	resources.populate(world_seed,c,data)
 	add_child(land)
 	active[c] = land
 	crew.loot.populate(c,land,data)
@@ -192,6 +181,8 @@ func land_player(body: StaticBody3D, target: Vector3, generation: int) -> void:
 			continue
 		landing=hit.position+Vector3.UP*.1
 		landing_yaw=atan2(target.x,target.z)+.96
+		if crew.role==0:
+			landing_yaw = yard.launch_starter(landing)
 		$Player.teleport_to(landing)
 		$Player.face_heading(landing_yaw)
 		$Player.set_spawn_here()
@@ -205,43 +196,6 @@ func land_player(body: StaticBody3D, target: Vector3, generation: int) -> void:
 		return
 
 # One static body per island. Geometry already includes all transforms.
-func add_geology(land: Node3D, data: Island) -> void:
-	if data.geology.vertices.is_empty():
-		return
-	var surface := MeshInstance3D.new()
-	surface.name = "RockFaces"
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data.geology.mesh_arrays())
-	surface.mesh = mesh
-	surface.material_override = rock
-	var body := StaticBody3D.new()
-	body.name = "RockCollision"
-	var collider := CollisionShape3D.new()
-	collider.shape = mesh.create_trimesh_shape()
-	body.add_child(collider)
-	surface.add_child(body)
-	land.add_child(surface)
-
-func add_batch(land: Node3D, model: Mesh, transforms: Array[Transform3D]) -> void:
-	if transforms.is_empty():
-		return
-	var grove := MultiMeshInstance3D.new()
-	var batch := MultiMesh.new()
-	batch.transform_format = MultiMesh.TRANSFORM_3D
-	batch.mesh = model
-	batch.instance_count = transforms.size()
-	for i in transforms.size():
-		batch.set_instance_transform(i,transforms[i])
-	grove.multimesh = batch
-	grove.visibility_range_end = 360 if model==shrub else 690
-	grove.visibility_range_end_margin = 70
-	if model==grass:
-		grove.visibility_range_end = 300
-		grove.visibility_range_end_margin = 42
-		grove.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	grove.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	land.add_child(grove)
-
 func _unhandled_input(event: InputEvent) -> void:
 	if crew.inventory.visible or crew.panel.visible or crew.role==crew.CONNECTING or (crew.role==crew.CLIENT and not crew.admitted):
 		return

@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://stone.gdshaderinc"
 uniform sampler2D grass : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rock : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D sand : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -16,8 +17,7 @@ void fragment(){
 	vec3 up=normalize(n);
 	vec3 w=pow(abs(up),vec3(5.));
 	w/=dot(w,vec3(1.));
-	vec3 uv=p/5.;
-	uv.y+=.085*sin(p.x*.34+p.z*.21);
+	vec3 uv=strata_uv(p);
 	vec3 stone=texture(rock,uv.zy).rgb*w.x+texture(rock,uv.xz).rgb*w.y+texture(rock,uv.xy).rgb*w.z;
 	vec3 sx=texture(rock_surface,uv.zy).rgb;
 	vec3 sy=texture(rock_surface,uv.xz).rgb;
@@ -26,7 +26,7 @@ void fragment(){
 	float bed=sin(p.y*1.44+p.x*.12+sin(p.z*.4)*.6+stone.r*8.+texture(grass,p.xz/27.).r*8.);
 	float patch=texture(grass,p.xz/52.).g;
 	float green=smoothstep(2.25,3.65,p.y+patch*9.-1.35+stone.r*2.);
-	float cliff=1.-smoothstep(.62,.81,up.y+patch*.4+bed*.03-stone.r*.45);
+	float cliff=1.-smoothstep(.62,.81,up.y+patch*.48+bed*.047-stone.r*.63);
 	vec3 meadow=texture(grass,p.xz/3.).rgb*vec3(.39,1.08,.39)*(.62+patch*3.);
 	vec3 beach=texture(sand,p.xz/3.7).rgb*vec3(1.57,1.54,1.28);
 	beach=mix(beach,vec3(.58,.42,.265),.34);
@@ -34,7 +34,8 @@ void fragment(){
 	vec3 surface=mix(texture(sand_surface,p.xz/3.7).rgb,texture(grass_surface,p.xz/3.).rgb,green);
 	vec3 bump=mix(vec3(surface.r-.5,0.,surface.g-.5)*.68,rock_bump*1.4,cliff);
 	NORMAL=normalize(NORMAL+mat3(VIEW_MATRIX)*bump);
-	vec3 strata=stone*vec3(1.12,1.52,1.82)*(.93+.07*bed);
+	float fleck=texture(rock,p.xz*.064+p.y*.03).r;
+	vec3 strata=mineral(p,up,stone,fleck)*.86;
 	ALBEDO=mix(mix(beach*mix(.39,1.,dry),meadow,green),strata,cliff);
 	ROUGHNESS=mix(.28,clamp(mix(surface.b,dot(w,vec3(sx.b,sy.b,sz.b)),cliff),.52,.96),dry);
 }

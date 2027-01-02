@@ -234,20 +234,20 @@ func build_mesh(key: int) -> void:
 			tufts.append(Transform3D(Basis(Vector3.UP,dune.randf()*TAU).scaled(Vector3.ONE*size),plant_root(i,p,roots)-Vector3.UP*.12))
 		if p.y>4.1 and n.y>.76 and patch>-.09 and forest.randf()<.19:
 			var scale := forest.randf_range(.55,1.29)
-			canopies.append(Transform3D(Basis(Vector3.UP,forest.randf()*TAU).scaled(Vector3.ONE*scale),plant_root(i,p,roots)-Vector3.UP*.65))
+			canopies.append(Transform3D(Basis(Vector3.UP,forest.randf()*TAU).scaled(Vector3.ONE*scale),plant_root(i,p,roots)-Vector3.UP*(.52*scale)))
 		if p.y>-1.8 and p.y<55 and scatter.randf()<.23:
 			var turn := Basis(Vector3.UP,scatter.randf()*TAU)
-			if (n.y<.70 and patch>-.24) or (p.y<2.1 and patch>.25):
+			if (n.y<.74 and patch>-.38) or (p.y<2.1 and patch>.25):
 				var size := scatter.randf_range(.18,.88) if p.y<2.1 else scatter.randf_range(1.22,3.1)
-				if n.y<.70:
+				if n.y<.74:
 					turn = Basis(Vector3.UP,atan2(n.x,n.z)+patch*.42)
 				var dims := Vector3(fracture.randf_range(.78,1.38),fracture.randf_range(.44,.86),.85+patch*.35)
-				if n.y<.70 and p.y>=2.1:
-					dims = Vector3(fracture.randf_range(1.08,1.75),fracture.randf_range(.95,1.5),fracture.randf_range(.68,1.08))
+				if n.y<.74 and p.y>=2.1:
+					dims = Vector3(fracture.randf_range(1.28,1.95),fracture.randf_range(.86,1.36),fracture.randf_range(.72,1.13))
 				stones.append(Transform3D(turn.scaled_local(dims*size),p))
 				# Smaller fragments share the local bedding and sit on their
 				# own terrain sample instead of hanging off the parent.
-				if fracture.randf()<(.19 if n.y<.70 else .39):
+				if fracture.randf()<(.19 if n.y<.74 else .39):
 					var side := 1 if fracture.randf()<.5 else -1
 					var next := i+side
 					var contact := Vector3(p.x+side*STEP,heights[next],p.z)
@@ -258,7 +258,7 @@ func build_mesh(key: int) -> void:
 				bushes.append(Transform3D(turn.scaled(Vector3(1.1,1,1)*size),plant_root(i,p,roots)-Vector3.UP*.18))
 		if p.y>2.3 and p.y<28 and n.y>0.86 and rng.randf()<(0.16 if p.y<10 else 0.022):
 			var size := rng.randf_range(0.55,1.35)
-			trees.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),plant_root(i,p,roots)-Vector3.UP*0.33))
+			trees.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),plant_root(i,p,roots)-Vector3.UP*(.31*size)))
 	if choose_spawn and best == -INF:
 		spawn = highest
 	canopies = canopies.filter(func(t): return t.origin.distance_to(spawn)>9)
@@ -320,7 +320,25 @@ func clear_covered_roots() -> void:
 					return false
 		return true
 	pickups = pickups.filter(func(p): return exposed.call(Transform3D(Basis.IDENTITY,p)))
-	trees = trees.filter(exposed)
-	canopies = canopies.filter(exposed)
-	bushes = bushes.filter(exposed)
+	# Reserve the base of each trunk for its roots and eventual stump.
+	# Candidate order and the independent pickup stream stay deterministic.
+	var trunks := {}
+	trees = trees.filter(func(t): return exposed.call(t) and clear_root(t,.54,trunks,true))
+	canopies = canopies.filter(func(t): return exposed.call(t) and clear_root(t,.78,trunks,true))
+	bushes = bushes.filter(func(t): return exposed.call(t) and clear_root(t,.64,trunks,false))
 	tufts = tufts.filter(func(t): return t.origin.distance_to(spawn)>3 and exposed.call(t))
+
+func clear_root(frame: Transform3D, width: float, trunks: Dictionary, reserve: bool) -> bool:
+	var p := Vector2(frame.origin.x,frame.origin.z)
+	var radius := frame.basis.x.length()*width
+	var cell := Vector2i((p/3.).floor())
+	for x in range(cell.x-1,cell.x+2):
+		for y in range(cell.y-1,cell.y+2):
+			for other: Vector3 in trunks.get(Vector2i(x,y),[]):
+				if p.distance_squared_to(Vector2(other.x,other.z)) < (radius+other.y)**2:
+					return false
+	if reserve:
+		if not trunks.has(cell):
+			trunks[cell] = []
+		trunks[cell].append(Vector3(p.x,radius,p.y))
+	return true

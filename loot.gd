@@ -297,17 +297,9 @@ func build_model(item: Dictionary) -> Array:
 	var parts := []
 	match item.name:
 		"Rock":
-			var stone := SphereMesh.new()
-			stone.radial_segments = 7
-			stone.rings = 3
-			stone.radius = .165
-			stone.height = .207
-			stone.material = finish("78736b")
-			parts.append([stone,Vector3(0,.067,0),.13])
+			parts.append([preload("res://island_resources.gd").model("Pebble"),Vector3(0,.067,0),.13])
 		"Stick":
-			parts.append(segment(.71,.035,.022,"774325",Vector3(0,.04,0),PI*.5))
-			parts.append(segment(.25,.021,.013,"875330",Vector3(-.13,.098,0),PI*.34))
-			parts.append(segment(.024,.025,.023,"deb77d",Vector3(.35,.04,0),PI*.5))
+			parts.append([preload("res://island_resources.gd").model("Driftwood"),Vector3(0,.04,0),0.])
 		_:
 			parts.append(segment(.24,.085,.085,"287362",Vector3(0,.12,0),0.))
 			parts.append(segment(.07,.085,.035,"287362",Vector3(0,.275,0),0.))

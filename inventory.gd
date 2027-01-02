@@ -15,7 +15,7 @@ var just_picked := false
 signal portion(source: int,target: int,count: int)
 var can_build := true
 var round_hull := false
-var illustrations := {}
+const PLANS = preload("res://art/ship/plans.png")
 
 signal transfer(source: int, target: int)
 signal sort_requested
@@ -582,10 +582,7 @@ func draw_plans(o: Vector2):
 			draw_line(field.position+Vector2(x,0),field.position+Vector2(x,114),Color("bdeadd14"))
 		for y in range(8,114,14):
 			draw_line(field.position+Vector2(0,y),field.position+Vector2(155,y),Color("bdeadd14"))
-		if not illustrations.has(i):
-			illustrations[i] = illustration(i)
-		for face in illustrations[i]:
-			draw_colored_polygon(Transform2D(0.,field.get_center())*face[1],face[2])
+		draw_plan(i,Rect2(field.get_center()-Vector2(72,54),Vector2(144,108)))
 		draw_string(title,box.position+Vector2(0,146),"Straight hull" if i==Ship.HULL else Ship.NAMES[i],HORIZONTAL_ALIGNMENT_CENTER,167,24,INK)
 		draw_string(title,box.position+Vector2(0,167),"One edge" if i==Ship.HULL else "%d kg" % Ship.MASS[i],HORIZONTAL_ALIGNMENT_CENTER,167,16,RED)
 	var mode := mode_box()
@@ -593,10 +590,7 @@ func draw_plans(o: Vector2):
 	draw_string(title,mode.position+Vector2(0,31),"Rounded hull",HORIZONTAL_ALIGNMENT_CENTER,mode.size.x,19,Color("fff0ce"))
 	var net := card_rect(Ship.NET)
 	draw_rect(net,Color("24636b") if hovered==Ship.NET else Color("193e49"))
-	for j in 5:
-		var offset := net.position+Vector2(14,8)
-		draw_line(offset+Vector2(j*8,0),offset+Vector2(j*8,32),Color("ecd39a"),1.5)
-		draw_line(offset+Vector2(0,j*8),offset+Vector2(32,j*8),Color("ecd39a"),1.5)
+	draw_plan(Ship.NET,Rect2(net.position+Vector2(6,1),Vector2(60,45)))
 	draw_string(title,net.position+Vector2(51,31),"Climbing net",HORIZONTAL_ALIGNMENT_CENTER,172,21,Color("fff0ce"))
 	var remove := card_rect(Ship.NAMES.size())
 	draw_rect(remove,RED if hovered==Ship.NAMES.size() else Color("663124"))
@@ -607,32 +601,7 @@ func draw_plans(o: Vector2):
 	draw_rect(Rect2(o+Vector2(70,665),Vector2(700,42)),INK)
 	draw_string(title,o+Vector2(0,693),help if can_build else "Shipbuilding is available in solo play",HORIZONTAL_ALIGNMENT_CENTER,840,20,Color("ffecbf"))
 
-# Project the visible faces of each timber onto the card once.
-func illustration(kind: int) -> Array:
-	var view := Basis(Vector3.RIGHT,.49)*Basis(Vector3.UP,-.62)
-	var faces := []
-	var bounds := Rect2()
-	for item in Ship.parts(kind):
-		if item[2]==null:
-			continue
-		var rot := Basis.from_euler(Vector3(item[4] if item.size()>4 else 0.,item[6] if item.size()>6 else 0.,item[5] if item.size()>5 else 0.))
-		var axes := view*rot
-		for axis in 3:
-			var normal := axes[axis]*signf(axes[axis].z)
-			if absf(normal.z)<.001:
-				continue
-			var center: Vector3 = view*item[0]+normal*item[1][axis]*.5
-			var u: Vector3 = axes[(axis+1)%3]*item[1][(axis+1)%3]*.5
-			var v: Vector3 = axes[(axis+2)%3]*item[1][(axis+2)%3]*.5
-			var poly := PackedVector2Array()
-			for pt in [center-u-v,center+u-v,center+u+v,center-u+v]:
-				var q := Vector2(pt.x,-pt.y)
-				bounds = Rect2(q,Vector2.ZERO) if faces.is_empty() and poly.is_empty() else bounds.expand(q)
-				poly.append(q)
-			var color: Color = item[2]
-			faces.append([center.z,poly,color.lightened(.13+.15*normal.y)])
-	faces.sort_custom(func(a,b): return a[0]<b[0])
-	var scale_by := minf(132./bounds.size.x,97./bounds.size.y)
-	for face in faces:
-		face[1] = Transform2D(0.,Vector2.ONE*scale_by,0.,-bounds.get_center()*scale_by)*face[1]
-	return faces
+func draw_plan(kind: int,rect: Rect2):
+	var tile := Vector2(384,288)
+	var source := Rect2(Vector2(kind%3,kind/3)*tile,tile)
+	draw_texture_rect_region(PLANS,rect,source)

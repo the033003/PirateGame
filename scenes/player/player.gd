@@ -49,7 +49,7 @@ func _ready() -> void:
 	floor_constant_speed = true
 	floor_stop_on_slope = true
 	floor_max_angle = deg_to_rad(46.)
-	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_ADD_UPWARD_VELOCITY
+	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING
 	set_spawn_here()
 
 func set_spawn_here() -> void:
@@ -182,11 +182,16 @@ func simulate(command: Vector4, dt: float, clock: float) -> void:
 	if grounded and velocity.y==0. and not horizontal.is_zero_approx():
 		try_step(Vector3(horizontal.x,0,horizontal.y)*dt)
 	move_and_slide()
+	if not was_grounded and not swimming and is_on_wall():
+		resolve_moving_walls(horizontal)
 	grounded = is_on_floor() and not swimming
 	if was_grounded and not grounded and not swimming:
-		# move_and_slide already adds the platform velocity, including the
-		# angular contribution at the contact point. Keep that inertia.
+		# Godot skips automatic carry when a wall still touches us on
+		# takeoff. Inherit the deck contact velocity once in either case.
 		launch_motion = Vector2(deck_velocity.x,deck_velocity.z)
+		velocity.x += deck_velocity.x
+		velocity.z += deck_velocity.z
+		velocity.y += maxf(0.,deck_velocity.y)
 	elif grounded and not was_grounded:
 		# Return to deck-relative velocity before Godot carries us next tick.
 		var landing_motion := get_platform_velocity()
@@ -195,6 +200,25 @@ func simulate(command: Vector4, dt: float, clock: float) -> void:
 		launch_motion = Vector2.ZERO
 	if position.y < -80.:
 		reset_to_spawn()
+
+# Godot slides world velocity against walls. A mast moving with the deck
+# should only cancel the part of our *relative* motion aimed into it.
+func resolve_moving_walls(incoming: Vector2):
+	var result := Vector2(velocity.x,velocity.z)
+	for i in get_slide_collision_count():
+		var hit := get_slide_collision(i)
+		var normal := hit.get_normal()
+		if absf(normal.y)>=cos(floor_max_angle):
+			continue
+		var wall := hit.get_collider_velocity()
+		var n := Vector2(normal.x,normal.z).normalized()
+		var carry := Vector2(wall.x,wall.z).dot(n)
+		if is_zero_approx(carry):
+			continue
+		var target := maxf(incoming.dot(n),carry)
+		result += n*(target-result.dot(n))
+	velocity.x = result.x
+	velocity.z = result.y
 
 # Probe clearance above, across and down. Never step onto a wall or
 # through a low ceiling. The ordinary slide still owns horizontal travel.

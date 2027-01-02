@@ -120,6 +120,47 @@ float linearize_scene_depth(vec2 screen_uv, mat4 inv_proj, mat4 inv_view) {
 
 #include "res://scenes/ocean/surf.gdshaderinc"
 
+// World-space transom samples: position, seconds since passage, drive.
+uniform int wash_count = 0;
+uniform vec4 wash_path[18];
+uniform vec4 wash_zone;
+uniform vec4 wash_shape = vec4(0.); // half beam, drive, bow and stern Z
+uniform float wash_center;
+
+bool in_wash(vec2 p) {
+	return all(greaterThanEqual(p,wash_zone.xy)) && all(lessThanEqual(p,wash_zone.zw));
+}
+
+// Offset from the closest transom track, time since passage and strength.
+vec4 closest_wash(vec2 p) {
+	vec4 trail=vec4(0.);
+	float nearest=1e8;
+	for (int i=1; i<wash_count; i++) {
+		vec4 a=wash_path[i-1], b=wash_path[i];
+		vec2 d=b.xy-a.xy;
+		float along=clamp(dot(p-a.xy,d)/max(.0001,dot(d,d)),0.,1.);
+		vec2 delta=p-a.xy-along*d;
+		float r=dot(delta,delta);
+		if (r<nearest) {
+			nearest=r;
+			trail=vec4(delta,mix(a.zw,b.zw,along));
+		}
+	}
+	return trail;
+}
+
+float wash_span(float age,float drive) {
+	return wash_shape.x+age*(.85+1.68*drive);
+}
+
+// Positive leading crest, hollow and a smaller following roller.
+// The second component is the cross-wave slope for the water normal.
+vec2 roller_profile(float x, float width) {
+	vec3 q=(x+vec3(0.,1.7,3.4)*width)/(width*vec3(1.,1.2,1.15));
+	vec3 h=vec3(.51,-.24,.19)*exp(-q*q);
+	return vec2(dot(h,vec3(1.)),dot(h,-2.*q/(width*vec3(1.,1.2,1.15))));
+}
+
 void vertex() {
 	// Concentrate samples near the camera and stretch the outer ring into fog.
 	vec2 grid = VERTEX.xz / 1200.0;
@@ -148,6 +189,18 @@ void vertex() {
 			vec2 slope=clamp((vec2(east,north)-swash)/.22,vec2(-.65),vec2(.65));
 			n=normalize(vec3(n.x-slope.x*shoal,1.,n.z-slope.y*shoal));
 		}
+	}
+	vec2 surface_xz=world_pos.xz+disp.xz;
+	if (wash_count>1 && in_wash(surface_xz)) {
+		vec4 trail=closest_wash(surface_xz);
+		float age=trail.z;
+		float radius=length(trail.xy);
+		float energy=trail.w*smoothstep(.0,.32,age)*(1.-smoothstep(.45,5.,age));
+		if (has_coast) energy*=1.-smoothstep(-2.,-.15,bed_height(surface_xz));
+		vec2 ridge=roller_profile(radius-wash_span(age,trail.w),.96+.18*age)*energy*wake_strength_scale;
+		disp.y+=ridge.x;
+		n.xz-=ridge.y*trail.xy/max(.1,radius);
+		n=normalize(n);
 	}
 	VERTEX += disp;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -180,6 +233,39 @@ vec2 foam_cells(vec2 uv,float pressure,float footprint){
 uniform vec2 hull_limits = vec2(0.);
 uniform mat4 world_to_hull;
 uniform sampler2D hull_widths : filter_linear, repeat_disable;
+
+float ship_wash(vec3 pos, float warp) {
+	float density = 0.;
+	if (wash_shape.y>0.) {
+		vec3 p = (world_to_hull*vec4(pos,1.)).xyz;
+		float u = (p.z-wash_shape.z)/(wash_shape.w-wash_shape.z);
+		if (u<=1. && p.z>wash_shape.z-3.5) {
+			vec2 edge = vec2(wash_center,wash_shape.x);
+			if (hull_limits.y>hull_limits.x)
+				edge = textureLod(hull_widths,vec2((max(u,0.)*255.+.5)/256.,.5),0.).rg;
+			float gap = abs(p.x-edge.x)-edge.y;
+			// Round the foam around the stem and taper it before the sampling limit.
+			float ahead=max(0.,wash_shape.z-p.z);
+			gap=length(vec2(max(gap,0.),ahead))+min(gap,0.);
+			float nose=1.-smoothstep(.0,2.3,ahead);
+			float flare = 1.-smoothstep(.15,.63,u);
+			density = wash_shape.y*nose*(.62+.64*flare)*smoothstep(-.24,.04,gap)
+				*(1.-smoothstep(.1,.95+flare,abs(gap+warp-.34)));
+		}
+	}
+	if (wash_count>1) {
+		vec4 trail = closest_wash(pos.xz);
+		float age=trail.z;
+		float span=wash_span(age,trail.w);
+		float side=length(trail.xy)+warp*(.72+age*.64);
+		float arms=1.-smoothstep(.08,.89+age*.44,abs(side-span));
+		float echo=1.-smoothstep(.0,.62+age*.2,abs(side-span+1.48+age*.19));
+		float churn=(1.-smoothstep(.2,span+.65,side))*(1.-smoothstep(0.,3.8,age));
+		float fade=1.-smoothstep(.45,5.,age);
+		density=max(density,(.86*arms+.27*echo+.72*churn)*trail.w*fade);
+	}
+	return density;
+}
 
 void fragment() {
 	if (hull_limits.y > hull_limits.x) {
@@ -374,6 +460,23 @@ void fragment() {
 				// Generic radial interaction.
 				object_foam += radial * 0.5 * istr * object_foam_strength;
 			}
+		}
+	}
+
+	if ((wash_count>1 || wash_shape.y>0.) && in_wash(world_pos.xz)) {
+		vec2 flow=world_pos.xz-wd*t*.19;
+		float swirl=gnoise(flow*.76)-.5;
+		float wash=ship_wash(world_pos,swirl*1.14)*wake_strength_scale*smoothstep(.02,.42,local_depth);
+		if (wash>.005) {
+			vec2 warped=flow+vec2(swirl,gnoise(flow*1.14+t*.17)-.5)*.51;
+			float lace=fbm(warped*2.65+wp*t*.12);
+			float froth=smoothstep(.48,1.,lace+wash*.44+swirl*.39);
+			vec2 bubbles=foam_cells(warped*8.9,wash+.21,pixel_size*8.9);
+			float cover=clamp(wash*(.16+.88*froth+.64*bubbles.x-.49*bubbles.y+.21*(gnoise(warped*9.+t*.32)-.5)),0.,1.);
+			shore_foam=max(shore_foam,cover);
+			foam_light+=.16*cover*bubbles.x;
+			base_water=mix(base_water,vec3(.105,.56,.52),min(.48,wash*.49));
+			shore_break+=wash*.46;
 		}
 	}
 

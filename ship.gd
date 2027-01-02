@@ -11,10 +11,8 @@ var settling := false
 var drop_speed := 0.
 var resting_y := 0.
 const DIR := [Vector3i.FORWARD,Vector3i.LEFT,Vector3i.BACK,Vector3i.RIGHT]
-const WOOD := Color("9e542c")
 const LIGHT := Color("c5854a")
 const DARK := Color("53291b")
-const GOLD := Color("e2ab48")
 const BLUE := Color("185164")
 const MASS := [480,185,70,165,65,410,100,1500,25]
 
@@ -30,7 +28,7 @@ const BASE_SPEED := 12.0
 const STACK_BONUS := 6.0
 const MAX_BRACE := PI/3.
 var cruise_speed := 0.
-var sail_angle := 0.
+var brace_limits := {}
 var canvas_panels: Array[MeshInstance3D] = []
 var throttle := 0.0:
 	set(value):
@@ -62,7 +60,12 @@ var nets := {}
 
 func outline(level := 0) -> Hull:
 	if not forms.has(level):
-		forms[level] = Hull.new(decks,level,layers.has(level+1))
+		var landings := []
+		for part in pieces:
+			if part.kind==STAIRS and part.cell.y+1==level and part.side%2==0:
+				landings.append(point(part.cell)+Vector3(DIR[part.side])*STEP.z*.5)
+		var support := outline(level-1) if layers.has(level-1) else null
+		forms[level] = Hull.new(decks,level,layers.has(level+1),landings,support)
 	return forms[level]
 
 func clearance_at(at: Vector3,loft: Hull) -> float:
@@ -112,15 +115,14 @@ func rebuild_shell():
 		shell = null
 		stays = null
 		last_masts = []
+		brace_limits = {}
 	for node in skin_shapes:
 		remove_child(node)
 		node.queue_free()
 	skin_shapes.clear()
 	form = null
 	hull_depth = .4
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := finish()
 	shell = MeshInstance3D.new()
 	add_child(shell)
 	for level in layers:
@@ -245,97 +247,58 @@ func allows(cell: Vector3i,kind: int,side: int) -> bool:
 	return true
 
 # Geometry and preview share the same local dimensions and pivot.
+# The silhouettes are authored in Blender, while these simple volumes also
+# serve as occupancy probes for building and movement.
 static func parts(kind: int) -> Array:
-	var list := []
 	match kind:
-		FLOOR:
-			for i in 8:
-				list.append([Vector3((i-3.5)*.325,-.095,0),Vector3(.322,.19,2.6),LIGHT.darkened(.055*(i%3))])
-			for z in [-1.1,0,1.1]:
-				list.append([Vector3(0,-.29,z),Vector3(2.59,.2,.24),DARK])
-			for x in [-1.12,1.12]:
-				for z in [-1.1,1.1]:
-					list.append([Vector3(x,0,z),Vector3(.048,.01,.048),DARK])
-			for s in [-1,1]:
-				list.append([Vector3(s*.085,0,-1.08),Vector3(.045,.012,.27),DARK,false,0.,0.,s*.75])
-			list.append([Vector3(0,-.2,0),Vector3(2.6,.4,2.6),null])
-		HULL:
-			for i in 8:
-				var t := i/7.0
-				list.append([Vector3(0,-.26+i*.235,-1.185-.085*sin(t*PI)),Vector3(2.6,.24,.16),[DARK,WOOD,LIGHT,WOOD,LIGHT,BLUE,BLUE,GOLD][i]])
-			for x in [-1.17,0,1.17]:
-				list.append([Vector3(x,.55,-1.1),Vector3(.14,1.8,.13),DARK])
-			list.append([Vector3(0,.56,-1.2),Vector3(2.6,1.85,.26),null])
-		RAIL:
-			for x in [-1.2,-.4,.4,1.2]:
-				list.append([Vector3(x,.46,-1.2),Vector3(.11,.92,.11),DARK])
-			for y in [.4,.92]:
-				list.append([Vector3(0,y,-1.2),Vector3(2.6,.12,.16),LIGHT])
-			list.append([Vector3(0,.48,-1.2),Vector3(2.6,.96,.16),null])
-		POST:
-			list.append([Vector3(0,POST_HEIGHT*.5,0),Vector3(.24,POST_HEIGHT,.24),DARK,true])
-			for y in [.12,POST_HEIGHT-.12]:
-				list.append([Vector3(0,y,0),Vector3(.39,.24,.39),GOLD])
+		FLOOR: return [[Vector3(0,-.2,0),Vector3(2.6,.4,2.6)]]
+		HULL: return [[Vector3(0,.56,-1.2),Vector3(2.6,1.85,.26)]]
+		RAIL: return [[Vector3(0,.48,-1.2),Vector3(2.6,.96,.16)]]
+		POST: return [[Vector3(0,POST_HEIGHT*.5,0),Vector3(.24,POST_HEIGHT,.24)]]
 		STAIRS:
-			# Keep the landing on the same grid edge. Extend the foot aft
-			# so the walkable ramp stays below the motor's slope limit.
-			var steps := ceili(STEP.y/.2)
-			var tread := RUN/steps
-			for i in steps:
-				var z := RUN-STEP.z*.5-(i+.5)*tread
-				list.append([Vector3(0,STEP.y*(i+1)/steps-.08,z),Vector3(1.7,.16,tread+.004),LIGHT.darkened(.09*(i%2))])
 			var center := Vector3(0,STEP.y*.5-.06,(RUN-STEP.z)*.5)
-			list.append([center,Vector3(1.7,.12,Vector2(RUN,STEP.y).length()),null,false,atan2(STEP.y,RUN)])
-		MAST:
-			list.append([Vector3(0,4.5,0),Vector3(.32,9,.32),DARK,true])
-			for y in [.3,2.6,8.5]:
-				list.append([Vector3(0,y,0),Vector3(.4,.2,.4),GOLD])
-			list.append([Vector3(0,8,0),Vector3(7.5,.18,.18),WOOD])
-			for i in 16:
-				var t := (i+.5)/16.
-				list.append([Vector3(0,8-5*t,-.15-.8*sin(t*PI)),Vector3(7-1.2*t,.34,.06),Color("a33326") if i in [0,15] else Color("ffecbf"),false,atan(.8*PI*cos(t*PI)/5)])
-		WHEEL:
-			list.append([Vector3(0,.62,0),Vector3(.32,1.24,.32),WOOD,true])
-			for i in 8:
-				var a := i*PI/4
-				list.append([Vector3(.52*sin(a),1.22+.52*cos(a),.22),Vector3(.45,.09,.1),GOLD,false,0.,-a])
-				list.append([Vector3(.35*sin(a),1.22+.35*cos(a),.22),Vector3(.065,.78,.08),DARK,false,0.,-a])
-		NET:
-			for i in 7:
-				list.append([Vector3((i-3)*.22,-1.5,0),Vector3(.036,3.,.045),DARK])
-			for i in 13:
-				list.append([Vector3(0,-i*.25,0),Vector3(1.4,.04,.055),LIGHT])
-		LOAD:
-			list.append([Vector3(0,.55,0),Vector3(1.2,1.1,1.2),WOOD,true])
-			for x in [-.48,.48]:
-				list.append([Vector3(x,.55,0),Vector3(.11,1.13,1.23),DARK])
-	return list
+			return [[center,Vector3(1.7,.12,Vector2(RUN,STEP.y).length()),atan2(STEP.y,RUN)]]
+		MAST: return [[Vector3(0,4.5,0),Vector3(.32,9,.32)]]
+		WHEEL: return [[Vector3(0,.62,0),Vector3(.32,1.24,.32)]]
+		LOAD: return [[Vector3(0,.55,0),Vector3(1.2,1.1,1.2)]]
+	return []
+
+const LIBRARY = preload("res://art/ship/shipwright.glb")
+const MESHES := ["Deck","Bulwark","Pillar","Companionway","Rail","Mast","Helm","Cargo","BoardingNet","Canvas"]
+static var library := {}
+static var timber: ShaderMaterial
+
+static func finish() -> ShaderMaterial:
+	if timber==null:
+		timber = ShaderMaterial.new()
+		timber.shader = preload("res://art/ship/finish.gdshader")
+		timber.set_shader_parameter("oak",preload("res://art/ship/oak.png"))
+		timber.set_shader_parameter("alloy",preload("res://art/ship/alloy.png"))
+		timber.set_shader_parameter("canvas",preload("res://art/ship/canvas.png"))
+		timber.set_shader_parameter("hemp",preload("res://art/ship/hemp.png"))
+	return timber
 
 static func model(kind: int,preview := false,cloth := false) -> MeshInstance3D:
-	var mesh := SurfaceTool.new()
-	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for item in parts(kind):
-		if item[2]==null:
-			continue
-		if kind==MAST and not preview and (item[1].z<.1)!=cloth:
-			continue
-		var box := BoxMesh.new()
-		box.size = item[1]
-		var data := box.get_mesh_arrays()
-		var rot := Basis.from_euler(Vector3(item[4] if item.size()>4 else 0.,item[6] if item.size()>6 else 0.,item[5] if item.size()>5 else 0.))
-		mesh.set_color(item[2])
-		for idx in data[Mesh.ARRAY_INDEX]:
-			mesh.set_normal(rot*data[Mesh.ARRAY_NORMAL][idx])
-			mesh.add_vertex(rot*data[Mesh.ARRAY_VERTEX][idx]+item[0])
+	if library.is_empty():
+		var source := LIBRARY.instantiate()
+		for piece in source.find_children("*","MeshInstance3D"):
+			library[piece.name] = piece.mesh
+		source.free()
 	var node := MeshInstance3D.new()
-	node.mesh = mesh.commit()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = not preview
+	node.mesh = library["Canvas" if cloth else MESHES[kind]]
+	node.material_override = finish()
 	if preview:
+		var mat := StandardMaterial3D.new()
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.material_override = mat
+		node.material_override = mat
+		if kind==MAST:
+			var sail := model(MAST,false,true)
+			sail.material_override = mat
+			sail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(sail)
 	return node
 
 func install(cell: Vector3i,kind: int,side: int,update := true):
@@ -350,19 +313,17 @@ func install(cell: Vector3i,kind: int,side: int,update := true):
 	add_child(visual)
 	var nodes := [visual]
 	for item in parts(kind):
-		if item[2]!=null and (item.size()<4 or not item[3]):
-			continue
 		var shape := CollisionShape3D.new()
 		var box := BoxShape3D.new()
 		box.size = item[1]
 		shape.shape = box
-		shape.transform = visual.transform*Transform3D(Basis(Vector3.RIGHT,item[4] if item.size()>4 else 0.),item[0])
+		shape.transform = visual.transform*Transform3D(Basis(Vector3.RIGHT,item[2] if item.size()>2 else 0.),item[0])
 		add_child(shape)
 		nodes.append(shape)
-	if kind==MAST:
-		visual.rotation.y = sail_angle
 	if kind==FLOOR:
 		forms.erase(cell.y)
+	if kind in [FLOOR,STAIRS] and not layers.has(cell.y+1):
+		forms.erase(cell.y+1)
 	if kind==HULL and layers.has(cell.y):
 		geometry_dirty = true
 	pieces.append({"kind":kind,"cell":cell,"side":side,"nodes":nodes,"paid":0})
@@ -376,6 +337,8 @@ func remove_piece(index: int,update := true):
 	var part: Dictionary = pieces.pop_at(index)
 	if part.kind==FLOOR:
 		forms.erase(part.cell.y)
+	if part.kind in [FLOOR,STAIRS] and not layers.has(part.cell.y+1):
+		forms.erase(part.cell.y+1)
 	if part.kind==HULL and layers.has(part.cell.y):
 		geometry_dirty = true
 	if part.kind==MAST:
@@ -437,7 +400,10 @@ func refresh():
 		if masts!=last_masts:
 			last_masts = masts.duplicate()
 			var top_level: int = layers.keys().max()
-			stays.mesh = null if masts.is_empty() else outline(top_level).standing_rigging(masts,top_level)
+			var rig := outline(top_level)
+			stays.mesh = null if masts.is_empty() else rig.standing_rigging(masts,top_level,form)
+			brace_limits = {} if masts.is_empty() else rig.brace_limits
+			turn_yards(0.,0.)
 		probes.clear()
 		for sample in form.samples:
 			probes.append(sample[0])
@@ -453,9 +419,17 @@ func refresh():
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = load_moment/weight
 
+const Wake = preload("res://wake.gd")
+var wake: Wake
+
 func _exit_tree():
 	if is_instance_valid(ocean) and ocean is Node and ocean.is_inside_tree():
 		clear_waterline()
+		if wake and ocean.has_method("_get_shader_material"):
+			var mat: ShaderMaterial = ocean._get_shader_material()
+			if mat:
+				mat.set_shader_parameter("wash_count",0)
+				mat.set_shader_parameter("wash_shape",Vector4.ZERO)
 
 func clear_waterline():
 	if ocean and ocean.has_method("_get_shader_material"):
@@ -464,9 +438,15 @@ func clear_waterline():
 			mat.set_shader_parameter("hull_limits",Vector2.ZERO)
 
 func _process(dt: float):
-	if form and ocean.has_method("_get_shader_material"):
+	if ocean and ocean.has_method("_get_shader_material"):
 		var mat: ShaderMaterial = ocean._get_shader_material()
-		mat.set_shader_parameter("world_to_hull",global_transform.affine_inverse())
+		if form or not freeze:
+			mat.set_shader_parameter("world_to_hull",global_transform.affine_inverse())
+		if not freeze and not wake:
+			wake = Wake.new()
+			add_child(wake)
+		if wake:
+			wake.advance(self,mat,dt)
 
 	if sails==0:
 		return
@@ -476,9 +456,15 @@ func _process(dt: float):
 	var beam := Vector2(global_basis.x.x,global_basis.x.z).normalized()
 	var target := -asin(clampf(wind.dot(beam),-1.,1.))
 	target = clampf(target,-MAX_BRACE,MAX_BRACE)*smoothstep(0.,.2,throttle)
-	sail_angle = lerpf(sail_angle,target,1.-exp(-3.*dt))
+	turn_yards(target,dt)
+
+func turn_yards(target: float,dt: float):
+	var blend := 1.-exp(-3.*dt)
 	for panel in canvas_panels:
-		panel.get_parent().rotation.y = sail_angle
+		var mast: Node3D = panel.get_parent()
+		var limits: Vector2 = brace_limits.get(mast.position,Vector2.ONE*MAX_BRACE)
+		var goal := clampf(target,-limits.x,limits.y)
+		mast.rotation.y = clampf(lerpf(mast.rotation.y,goal,blend),-limits.x,limits.y)
 
 func _physics_process(_dt):
 	if freeze and settling:
@@ -558,7 +544,7 @@ func removal_block(index: int) -> String:
 
 func mount_for(part: Dictionary,hit: Vector3) -> Array:
 	var normal := Vector3(DIR[part.side])
-	var anchor := point(part.cell)+normal*1.32+Vector3.UP*1.53
+	var anchor := point(part.cell)+normal*1.46+Vector3.UP*1.53
 	if layers.has(part.cell.y):
 		var id := key(part.cell,part.side)
 		var best := INF
@@ -577,9 +563,59 @@ func net_pose(anchor: Vector3,normal: Vector3,drop: float) -> Transform3D:
 	var axes := Basis(Vector3.UP,atan2(normal.x,normal.z))
 	return Transform3D(axes.scaled_local(Vector3(1,drop/3.,1)),anchor)
 
+# Attach each eye independently to the closest point on this removable
+# panel. A curved rail can slope both in height and away from the net.
+func net_fixings(cell: Vector3i,side: int,pose: Transform3D) -> MeshInstance3D:
+	var paths := []
+	var lift := Vector3.UP*cell.y*STEP.y
+	if layers.has(cell.y):
+		paths = outline(cell.y).rail_paths[key(cell,side)]
+	else:
+		var center := point(cell)+Vector3(DIR[side])*1.185+Vector3.UP*1.459-lift
+		paths.append([center-pose.basis.x,center+pose.basis.x])
+	var lines := SurfaceTool.new()
+	lines.begin(Mesh.PRIMITIVE_TRIANGLES)
+	lines.set_smooth_group(-1)
+	for sign_x in [-1,1]:
+		var eye := pose*Vector3(.66*sign_x,.09,0)
+		var seat := Vector3.ZERO
+		var best := INF
+		for path in paths:
+			var pt := Geometry3D.get_closest_point_to_segment(eye,path[0]+lift,path[1]+lift)
+			if pt.distance_squared_to(eye)<best:
+				best = pt.distance_squared_to(eye)
+				seat = pt
+		var top := seat+Vector3.UP*.126
+		var along := pose.basis.x
+		Hull.tube(lines,seat-Vector3.UP*.019,top,.042,Hull.IRON)
+		Hull.tube(lines,top-along*.108,top+along*.108,.033,Hull.IRON)
+		for s in [-1,1]:
+			var lead: Vector3 = top+along*s*.034
+			var end: Vector3 = eye+along*s*.018
+			var turn := lead.lerp(end,.55)-Vector3.UP*.016
+			var twine := Color("a88861")
+			var back := end+Vector3.UP*.037
+			Hull.tube(lines,lead,turn,.017,twine)
+			Hull.tube(lines,turn,back,.017,twine)
+			# Take the lashing over the iron eye, through it and back.
+			var previous := back
+			for j in range(1,9):
+				var angle := TAU*j/8.
+				var knot := end+.037*(Vector3.UP*cos(angle)+pose.basis.z*sin(angle))
+				Hull.tube(lines,previous,knot,.017,twine)
+				previous = knot
+	lines.generate_normals()
+	lines.generate_tangents()
+	var fixings := MeshInstance3D.new()
+	fixings.mesh = lines.commit()
+	fixings.material_override = finish()
+	fixings.transform = pose.affine_inverse()
+	return fixings
+
 func install_net(cell: Vector3i,side: int,anchor: Vector3,normal: Vector3,drop: float,paid: int):
 	var visual := model(NET)
 	visual.transform = net_pose(anchor,normal,drop)
+	visual.add_child(net_fixings(cell,side,visual.transform))
 	add_child(visual)
 	var area := Area3D.new()
 	area.collision_layer = 4

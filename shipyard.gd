@@ -32,6 +32,7 @@ var level := 0
 var net_anchor := Vector3.ZERO
 var net_out := Vector3.ZERO
 var net_drop := 0.
+var preview_net_pose := Transform3D.IDENTITY
 var cost := 0
 var reuse := 0
 var raised := 0.
@@ -293,6 +294,10 @@ func place():
 		boat.install_net(cell,snap,net_anchor,net_out,net_drop,price)
 		permitted = false
 		return
+	if replace_starter and tool==Ship.FLOOR and boat:
+		boat.queue_free()
+		boat = null
+		replace_starter = false
 	if not boat:
 		boat = Ship.new()
 		boat.ocean = ocean
@@ -364,6 +369,50 @@ func delete_target():
 		boat.remove_piece(index)
 		follow_deck(previous)
 	swing = 1.
+
+# Search outwards from the beach, keeping the stern nearest the player.
+func launch_starter(beach: Vector3) -> float:
+	var outward := Vector2(beach.x,beach.z).normalized()
+	if outward.is_zero_approx():
+		outward = Vector2.RIGHT
+	for distance in range(12,401,3):
+		for k in 24:
+			var dir := outward.rotated(ceilf(k*.5)*PI/12.*(-1 if k%2 else 1))
+			var center := Vector2(beach.x,beach.z)+dir*distance
+			if ocean.bed_height(center)>-4.:
+				continue
+			var clear := true
+			for z in range(-8,17,2):
+				for x in range(-4,5,2):
+					if ocean.bed_height(center+dir*z+dir.orthogonal()*x)>-3.4:
+						clear = false
+						break
+				if not clear:
+					break
+			if not clear:
+				continue
+			var yaw := atan2(-dir.x,-dir.y)
+			boat = Ship.new()
+			boat.ocean = ocean
+			add_child(boat)
+			boat.rotation.y = yaw
+			boat.position = Vector3(center.x,1.4,center.y)
+			for z in range(-2,3):
+				for x in range(-1,2):
+					boat.install(Vector3i(x,0,z),Ship.FLOOR,0,false)
+			boat.install(Vector3i.FORWARD,Ship.MAST,0,false)
+			boat.install(Vector3i.BACK,Ship.WHEEL,0)
+			boat.fit_layer(0,{})
+			for part in boat.pieces:
+				if part.kind==Ship.HULL and part.side==2 and part.cell.x==0:
+					var mount := boat.mount_for(part,boat.form.stern_point)
+					boat.install_net(part.cell,2,mount[0],mount[1],mount[0].y+boat.hull_depth+1.,0)
+					break
+			boat.settling = false
+			boat.freeze = false
+			boat.set_meta("starter_revision",boat.revision)
+			return yaw
+	return world.landing_yaw
 
 func ground(p: Vector3) -> float:
 	return ocean.bed_height(Vector2(p.x,p.z))
@@ -449,14 +498,27 @@ func aim_net(hit: Dictionary):
 		net_anchor = mount[0]
 		net_out = mount[1]
 		net_drop = maxf(3.,net_anchor.y+boat.hull_depth+.55)
-		ghost.global_transform = boat.global_transform*boat.net_pose(net_anchor,net_out,net_drop)
+		var pose := boat.net_pose(net_anchor,net_out,net_drop)
+		ghost.global_transform = boat.global_transform*pose
+		if not ghost.get_child_count() or pose!=preview_net_pose:
+			for previous in ghost.get_children():
+				ghost.remove_child(previous)
+				previous.queue_free()
+			var ties := boat.net_fixings(cell,snap,pose)
+			ties.material_override = ghost.material_override
+			ties.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ghost.add_child(ties)
+			preview_net_pose = pose
 		ghost.material_override.albedo_color = Color(.2,1.,.8,.8)
 		ghost.show()
 		permitted = true
 		hint = "Click to hang" + ("   /   3 sticks" if world.charge_ship_materials else "")
 		return
 
+var replace_starter := false
+
 func aim():
+	replace_starter = false
 	if ghost.mesh!=original_mesh:
 		ghost.mesh = original_mesh
 	run_cells.clear()
@@ -479,7 +541,8 @@ func aim():
 			if boat.decks.keys().any(func(c): return c.y==target):
 				preview_hull(target)
 		return
-	if not boat:
+	replace_starter = boat and tool==Ship.FLOOR and not near and not hit.is_empty() and hit.collider!=boat and boat.get_meta("starter_revision",-1)==boat.revision
+	if not boat or replace_starter:
 		if tool!=Ship.FLOOR:
 			hint = "Start with a deck tile   [1]"
 			return
@@ -575,6 +638,8 @@ func aim():
 					run_cells.append(c)
 					c += step
 		hint += "   F  "+("Fill row (%d)" % (run_cells.size()+1) if fill else "Single panel")
+	elif replace_starter:
+		hint += "   /   Replaces test boat"
 	elif tool==Ship.FLOOR and not boat:
 		hint += "   Chevron points to bow"
 
@@ -586,8 +651,6 @@ func nearest_edge(delta: Vector3) -> int:
 func overlaps_player(pose := ghost.global_transform) -> bool:
 	var p: Vector3 = pose.affine_inverse()*player.global_position
 	for item in Ship.parts(tool):
-		if item[2]!=null and (item.size()<4 or not item[3]):
-			continue
 		var half: Vector3 = item[1]*.5
 		var d: Vector3 = p-item[0]
 		if tool==Ship.STAIRS:
