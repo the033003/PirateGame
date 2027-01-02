@@ -2,3 +2,8 @@
 build/
 *.log
 *.tmp
+
+# Local Godot MCP tooling
+/addons/godot_mcp/
+/.mcp.json
+/mcp.json
